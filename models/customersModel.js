@@ -76,13 +76,22 @@ const Customers = {
         }
     },
 
-    getAllByPage: async (limit, pageNo, searchtxt, brandId) => {
+    getAllByPage: async (limit, pageNo, searchtxt, brandId, account_type = '') => {
         await ensureSchema();
         try {
             const offset = (pageNo - 1) * limit;
 
             let query = 'SELECT * FROM customers WHERE brandId = ?';
             let queryParams = [brandId];
+
+            // Filter by account_type (e.g. 'corporate_pending' = corporate + not approved)
+            if (account_type === 'corporate_pending') {
+                query += ` AND account_type = 'corporate' AND is_corporate_approved = 0`;
+            } else if (account_type === 'corporate') {
+                query += ` AND account_type = 'corporate' AND is_corporate_approved = 1`;
+            } else if (account_type === 'individual') {
+                query += ` AND account_type = 'individual'`;
+            }
 
             if (searchtxt) {
                 const columns = ['name', 'email', 'mobile', 'city', 'state'];
@@ -98,6 +107,14 @@ const Customers = {
 
             let countQuery = 'SELECT COUNT(*) AS totalCount FROM customers WHERE brandId = ?';
             let countParams = [brandId];
+
+            if (account_type === 'corporate_pending') {
+                countQuery += ` AND account_type = 'corporate' AND is_corporate_approved = 0`;
+            } else if (account_type === 'corporate') {
+                countQuery += ` AND account_type = 'corporate' AND is_corporate_approved = 1`;
+            } else if (account_type === 'individual') {
+                countQuery += ` AND account_type = 'individual'`;
+            }
 
             if (searchtxt) {
                 const columns = ['name', 'email', 'mobile', 'city', 'state'];

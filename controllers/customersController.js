@@ -1,5 +1,5 @@
 const Customers = require('../models/customersModel');
-const bcrypt = require('bcrypt');
+const bcrypt = require('bcryptjs');
 const db = require('../config/db');
 
 
@@ -67,14 +67,14 @@ exports.getAllCustomers = async (req, res) => {
 
 exports.getAllCustomersByPage = async (req, res) => {
     try {
-        const { limit = 10, page = 1, searchtxt = '' } = req.query;
+        const { limit = 10, page = 1, searchtxt = '', account_type = '' } = req.query;
         const brandId = req.userDetails.brandId;
 
         if (!brandId) {
             return res.status(400).json({ error: 'Brand ID not found in user details' });
         }
 
-        const results = await Customers.getAllByPage(Number(limit), Number(page), searchtxt, brandId);
+        const results = await Customers.getAllByPage(Number(limit), Number(page), searchtxt, brandId, account_type);
 
         res.status(200).json({
             status: 'success',
@@ -303,7 +303,7 @@ exports.customerLogin = async (req, res) => {
         }
 
         const customer = customerResult.data;
-        const bcrypt = require('bcrypt');
+        const bcrypt = require('bcryptjs');
         const isPasswordValid = await bcrypt.compare(password, customer.password);
 
         if (!isPasswordValid) {
@@ -357,7 +357,7 @@ exports.customerRegister = async (req, res) => {
             }
         }
 
-        const bcrypt = require('bcrypt');
+        const bcrypt = require('bcryptjs');
         const hashedPassword = await bcrypt.hash(password, 10);
 
         const name = `${firstName} ${lastName}`;
