@@ -46,6 +46,7 @@ const categoryHierarchyRoutes = require('./routes/categoryHierarchyRoutes');
 const radioAdsRoutes = require('./routes/radioAdsRoutes');
 const influencersRoutes = require('./routes/influencersRoutes');
 const razorpayRoutes = require('./routes/razorpayRoutes');
+const testimonialsRoutes = require('./routes/testimonialsRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -110,6 +111,7 @@ app.use('/api/categories', categoryHierarchyRoutes);
 app.use('/api/radio-ads', radioAdsRoutes);
 app.use('/api/influencers', influencersRoutes);
 app.use('/api/razorpay', razorpayRoutes);
+app.use('/api/testimonials', testimonialsRoutes);
 
 // Error handling middleware
 app.use((err, req, res, next) => {
