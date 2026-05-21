@@ -1,13 +1,40 @@
 const db = require('../config/db');
 
+function parseProductJsonFields(product) {
+    if (!product) return product;
+    try {
+        product.variations = product.variations ? JSON.parse(product.variations) : [];
+    } catch {
+        product.variations = [];
+    }
+    try {
+        product.gallery = product.gallery ? JSON.parse(product.gallery) : [];
+    } catch {
+        product.gallery = [];
+    }
+    try {
+        product.meta = product.meta ? JSON.parse(product.meta) : null;
+    } catch {
+        product.meta = null;
+    }
+    if (!product.flow_type) product.flow_type = 'ready_made';
+    product.pack = parseInt(product.pack, 10) || 1;
+    return product;
+}
+
+function parseProductsList(products) {
+    return (products || []).map((p) => parseProductJsonFields(p));
+}
+
 // Get all public products with pagination and filters (no auth)
 exports.getPublicProducts = async (req, res) => {
     try {
         const {
             search, page = 1, limit = 20,
             categoryId, sub_category_id, sub_category_type_id, sub_type_id,
-            minPrice, maxPrice
+            minPrice, maxPrice, flow_type, flowType
         } = req.query;
+        const flowTypeFilter = flow_type || flowType;
         const offset = (page - 1) * limit;
 
         let query = `
@@ -25,16 +52,13 @@ exports.getPublicProducts = async (req, res) => {
         if (sub_type_id && !isNaN(parseInt(sub_type_id))) { query += ' AND p.sub_type_id = ?'; params.push(parseInt(sub_type_id)); }
         if (minPrice && !isNaN(parseFloat(minPrice))) { query += ' AND p.discountedPrice >= ?'; params.push(parseFloat(minPrice)); }
         if (maxPrice && !isNaN(parseFloat(maxPrice))) { query += ' AND p.discountedPrice <= ?'; params.push(parseFloat(maxPrice)); }
+        if (flowTypeFilter) { query += ' AND p.flow_type = ?'; params.push(String(flowTypeFilter)); }
 
         query += ' ORDER BY p.isFeatured DESC, p.created_at DESC LIMIT ? OFFSET ?';
         params.push(parseInt(limit), offset);
 
         const [products] = await db.query(query, params);
-
-        products.forEach(product => {
-            try { product.variations = product.variations ? JSON.parse(product.variations) : []; } catch { product.variations = []; }
-            try { product.gallery = product.gallery ? JSON.parse(product.gallery) : []; } catch { product.gallery = []; }
-        });
+        parseProductsList(products);
 
         // Count query
         let countQuery = 'SELECT COUNT(*) as total FROM products p WHERE p.isActive = 1';
@@ -46,6 +70,7 @@ exports.getPublicProducts = async (req, res) => {
         if (sub_type_id && !isNaN(parseInt(sub_type_id))) { countQuery += ' AND p.sub_type_id = ?'; countParams.push(parseInt(sub_type_id)); }
         if (minPrice && !isNaN(parseFloat(minPrice))) { countQuery += ' AND p.discountedPrice >= ?'; countParams.push(parseFloat(minPrice)); }
         if (maxPrice && !isNaN(parseFloat(maxPrice))) { countQuery += ' AND p.discountedPrice <= ?'; countParams.push(parseFloat(maxPrice)); }
+        if (flowTypeFilter) { countQuery += ' AND p.flow_type = ?'; countParams.push(String(flowTypeFilter)); }
         const [count] = await db.query(countQuery, countParams);
 
         res.status(200).json({
@@ -82,31 +107,7 @@ exports.getPublicProductById = async (req, res) => {
             return res.status(404).json({ error: 'Product not found' });
         }
 
-        const product = products[0];
-
-        // Parse variations and gallery
-        if (product.variations) {
-            try {
-                product.variations = JSON.parse(product.variations);
-            } catch (e) {
-                product.variations = [];
-            }
-        } else {
-            product.variations = [];
-        }
-
-        if (product.gallery) {
-            try {
-                product.gallery = JSON.parse(product.gallery);
-            } catch (e) {
-                product.gallery = [];
-            }
-        } else {
-            product.gallery = [];
-        }
-
-        // Ensure pack is integer
-        product.pack = parseInt(product.pack, 10) || 1;
+        const product = parseProductJsonFields(products[0]);
 
         res.status(200).json({
             status: 'success',
@@ -154,27 +155,7 @@ exports.getProductsByCategory = async (req, res) => {
 
         const [products] = await db.query(query, params);
 
-        // Parse variations and gallery for each product
-        products.forEach(product => {
-            if (product.variations) {
-                try {
-                    product.variations = JSON.parse(product.variations);
-                } catch (e) {
-                    product.variations = [];
-                }
-            } else {
-                product.variations = [];
-            }
-            if (product.gallery) {
-                try {
-                    product.gallery = JSON.parse(product.gallery);
-                } catch (e) {
-                    product.gallery = [];
-                }
-            } else {
-                product.gallery = [];
-            }
-        });
+        parseProductsList(products);
 
         // Get count for pagination
         let countQuery = 'SELECT COUNT(*) as total FROM products p WHERE p.isActive = 1 AND p.categoryId = ?';
@@ -249,28 +230,7 @@ exports.getAllProducts = async (req, res) => {
 
         const [products] = await db.query(query, params);
 
-        // Parse variations for each product
-        products.forEach(product => {
-            if (product.variations) {
-                try {
-                    product.variations = JSON.parse(product.variations);
-                } catch (e) {
-                    product.variations = [];
-                }
-            } else {
-                product.variations = [];
-            }
-            // Parse gallery
-            if (product.gallery) {
-                try {
-                    product.gallery = JSON.parse(product.gallery);
-                } catch (e) {
-                    product.gallery = [];
-                }
-            } else {
-                product.gallery = [];
-            }
-        });
+        parseProductsList(products);
 
         // Get count for pagination
         let countQuery = 'SELECT COUNT(*) as total FROM products WHERE 1=1';
@@ -325,30 +285,9 @@ exports.getProductById = async (req, res) => {
             return res.status(404).json({ error: 'Product not found' });
         }
 
-        const product = products[0];
-        if (product.variations) {
-            try {
-                product.variations = JSON.parse(product.variations);
-            } catch (e) {
-                product.variations = [];
-            }
-        } else {
-            product.variations = [];
-        }
-        // Parse gallery
-        if (product.gallery) {
-            try {
-                product.gallery = JSON.parse(product.gallery);
-            } catch (e) {
-                product.gallery = [];
-            }
-        } else {
-            product.gallery = [];
-        }
-
         res.status(200).json({
             status: 'success',
-            data: product
+            data: parseProductJsonFields(products[0])
         });
     } catch (err) {
         console.error('Error fetching product:', err);
@@ -363,7 +302,7 @@ exports.createProduct = async (req, res) => {
             title, categoryId, image, gallery, discountedPrice, mrp, pack,
             variations, isFeatured = 0, isActive = 1,
             sub_category_id, sub_category_type_id, sub_type_id,
-            typeId
+            typeId, flow_type, flowType, meta, description
         } = req.body;
 
         if (!title || !categoryId) {
@@ -372,18 +311,20 @@ exports.createProduct = async (req, res) => {
 
         const variationsString = variations && Array.isArray(variations) ? JSON.stringify(variations) : null;
         const galleryString = gallery && Array.isArray(gallery) ? JSON.stringify(gallery) : null;
+        const metaString = meta && typeof meta === 'object' ? JSON.stringify(meta) : null;
+        const flow = flow_type || flowType || 'ready_made';
 
         const [result] = await db.query(
             `INSERT INTO products
-             (title, categoryId, sub_category_id, sub_category_type_id, sub_type_id,
-              image, gallery, discountedPrice, mrp, pack, variations, isFeatured, isActive)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (title, description, categoryId, sub_category_id, sub_category_type_id, sub_type_id,
+              image, gallery, discountedPrice, mrp, pack, flow_type, meta, variations, isFeatured, isActive)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
-                title, categoryId,
+                title, description || null, categoryId,
                 sub_category_id || null, sub_category_type_id || null, sub_type_id || null,
                 image || null, galleryString,
                 discountedPrice || 0, mrp || null,
-                pack || 1, variationsString, isFeatured, isActive
+                pack || 1, flow, metaString, variationsString, isFeatured, isActive
             ]
         );
 
@@ -405,13 +346,15 @@ exports.updateProduct = async (req, res) => {
         const {
             title, categoryId, image, gallery, discountedPrice, mrp, pack,
             variations, isFeatured, isActive,
-            sub_category_id, sub_category_type_id, sub_type_id
+            sub_category_id, sub_category_type_id, sub_type_id,
+            flow_type, flowType, meta, description
         } = req.body;
 
         const updates = [];
         const params = [];
 
         if (title !== undefined) { updates.push('title = ?'); params.push(title); }
+        if (description !== undefined) { updates.push('description = ?'); params.push(description || null); }
         if (categoryId !== undefined) { updates.push('categoryId = ?'); params.push(categoryId); }
         if (sub_category_id !== undefined) { updates.push('sub_category_id = ?'); params.push(sub_category_id || null); }
         if (sub_category_type_id !== undefined) { updates.push('sub_category_type_id = ?'); params.push(sub_category_type_id || null); }
@@ -424,6 +367,14 @@ exports.updateProduct = async (req, res) => {
         if (discountedPrice !== undefined) { updates.push('discountedPrice = ?'); params.push(discountedPrice); }
         if (mrp !== undefined) { updates.push('mrp = ?'); params.push(mrp || null); }
         if (pack !== undefined) { updates.push('pack = ?'); params.push(pack); }
+        if (flow_type !== undefined || flowType !== undefined) {
+            updates.push('flow_type = ?');
+            params.push(flow_type || flowType || 'ready_made');
+        }
+        if (meta !== undefined) {
+            updates.push('meta = ?');
+            params.push(meta && typeof meta === 'object' ? JSON.stringify(meta) : null);
+        }
         if (variations !== undefined) {
             updates.push('variations = ?');
             params.push(Array.isArray(variations) ? JSON.stringify(variations) : null);

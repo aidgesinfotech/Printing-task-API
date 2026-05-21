@@ -1,5 +1,10 @@
 const db = require('../config/db');
 const razorpayService = require('../services/razorpayService');
+const {
+  insertWalletTransaction,
+  mapTransactionRow,
+  buildWalletSummary
+} = require('../services/walletTransactionService');
 
 // Get wallet balance and deposit history
 exports.getWalletDetails = async (req, res) => {
@@ -21,23 +26,27 @@ exports.getWalletDetails = async (req, res) => {
 
         const walletBalance = customerRows[0]?.wallet_balance || 0;
 
-        // Get deposit history
-        const [deposits] = await db.execute(
-            `SELECT id, amount, status, razorpay_payment_id, created_at 
-             FROM customer_wallet_deposits 
-             WHERE customer_id = ? 
-             ORDER BY created_at DESC`,
+        const [rows] = await db.execute(
+            `SELECT wd.id, wd.amount, wd.status, wd.razorpay_payment_id, wd.razorpay_order_id,
+                    wd.created_at, wd.transaction_type, wd.entry_type, wd.reason, wd.reference_label,
+                    wd.order_id, wd.notes, o.order_number, o.product_title
+             FROM customer_wallet_deposits wd
+             LEFT JOIN orders o ON wd.order_id = o.id
+             WHERE wd.customer_id = ?
+             ORDER BY wd.created_at DESC`,
             [customerId]
         );
+
+        const transactions = rows.map(mapTransactionRow);
+        const summary = buildWalletSummary(transactions);
 
         res.json({
             status: 'success',
             data: {
                 walletBalance: parseFloat(walletBalance),
-                deposits: deposits.map(d => ({
-                    ...d,
-                    amount: parseFloat(d.amount)
-                }))
+                transactions,
+                deposits: transactions,
+                summary
             }
         });
     } catch (error) {
@@ -84,13 +93,17 @@ exports.createDepositOrder = async (req, res) => {
             type: 'wallet_deposit'
         });
 
-        // Insert pending deposit record
-        const [result] = await db.execute(
-            `INSERT INTO customer_wallet_deposits 
-             (customer_id, amount, razorpay_order_id, status, notes) 
-             VALUES (?, ?, ?, 'pending', ?)`,
-            [customerId, amount, order.id, `Deposit of ₹${amount}`]
-        );
+        const depositId = await insertWalletTransaction(db, {
+            customerId,
+            amount,
+            entryType: 'credit',
+            transactionType: 'deposit',
+            reason: 'Wallet top-up (pending)',
+            referenceLabel: null,
+            status: 'pending',
+            razorpayOrderId: order.id,
+            notes: `Top-up ₹${amount}`
+        });
 
         res.json({
             status: 'success',
@@ -98,7 +111,7 @@ exports.createDepositOrder = async (req, res) => {
                 orderId: order.id,
                 amount: amount,
                 currency: 'INR',
-                depositId: result.insertId,
+                depositId,
                 keyId: razorpayService.keyId,
                 customerName: customer.name,
                 customerEmail: customer.email,
@@ -184,30 +197,55 @@ exports.verifyDeposit = async (req, res) => {
             });
         }
 
-        // Start transaction
-        const connection = await db.getConnection();
-        await connection.beginTransaction();
+        // Start transaction - use pool's getConnection for transaction support
+        const poolConnection = await db.getConnection();
+        await poolConnection.beginTransaction();
 
         try {
             // Update deposit status to completed
-            await connection.execute(
-                `UPDATE customer_wallet_deposits 
-                 SET status = 'completed', 
-                     razorpay_payment_id = ?, 
-                     razorpay_signature = ?
-                 WHERE id = ?`,
-                [razorpayPaymentId, razorpaySignature, deposit.id]
-            );
+            try {
+                await poolConnection.execute(
+                    `UPDATE customer_wallet_deposits 
+                     SET status = 'completed', 
+                         razorpay_payment_id = ?, 
+                         razorpay_signature = ?,
+                         reason = ?,
+                         entry_type = 'credit',
+                         transaction_type = 'deposit'
+                     WHERE id = ?`,
+                    [
+                        razorpayPaymentId,
+                        razorpaySignature,
+                        `Wallet top-up · ₹${deposit.amount}`,
+                        deposit.id
+                    ]
+                );
+            } catch (updateErr) {
+                await poolConnection.execute(
+                    `UPDATE customer_wallet_deposits 
+                     SET status = 'completed', 
+                         razorpay_payment_id = ?, 
+                         razorpay_signature = ?,
+                         notes = ?
+                     WHERE id = ?`,
+                    [
+                        razorpayPaymentId,
+                        razorpaySignature,
+                        `Wallet top-up · ₹${deposit.amount}`,
+                        deposit.id
+                    ]
+                );
+            }
 
             // Update customer wallet balance
-            await connection.execute(
+            await poolConnection.execute(
                 `UPDATE customers 
                  SET wallet_balance = wallet_balance + ?
                  WHERE id = ?`,
                 [deposit.amount, customerId]
             );
 
-            await connection.commit();
+            await poolConnection.commit();
 
             // Get updated balance
             const [balanceRows] = await db.execute(
@@ -225,10 +263,10 @@ exports.verifyDeposit = async (req, res) => {
                 }
             });
         } catch (error) {
-            await connection.rollback();
+            await poolConnection.rollback();
             throw error;
         } finally {
-            connection.release();
+            poolConnection.release();
         }
     } catch (error) {
         console.error('Error verifying deposit:', error);
@@ -273,9 +311,11 @@ exports.getAllDeposits = async (req, res) => {
         const offset = (Number(page) - 1) * Number(limit);
 
         let query = `
-            SELECT wd.*, c.name as customer_name, c.email as customer_email 
+            SELECT wd.*, c.name as customer_name, c.email as customer_email,
+                   o.order_number, o.product_title
             FROM customer_wallet_deposits wd
             JOIN customers c ON wd.customer_id = c.id
+            LEFT JOIN orders o ON wd.order_id = o.id
             WHERE 1=1
         `;
         const params = [];
@@ -320,10 +360,8 @@ exports.getAllDeposits = async (req, res) => {
         res.json({
             status: 'success',
             data: {
-                deposits: deposits.map(d => ({
-                    ...d,
-                    amount: parseFloat(d.amount)
-                })),
+                deposits: deposits.map(mapTransactionRow),
+                transactions: deposits.map(mapTransactionRow),
                 pagination: {
                     page: Number(page),
                     limit: Number(limit),

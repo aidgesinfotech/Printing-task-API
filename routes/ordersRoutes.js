@@ -42,6 +42,13 @@ router.get('/customer/:customerId', ordersController.getOrdersByCustomer);
 // Get order by ID
 router.get('/:id', ordersController.getOrderById);
 
+// Customer cancel request
+router.post('/:id/cancel-request', ordersController.requestOrderCancel);
+
+// Admin cancel request actions
+router.put('/:id/cancel/approve', ordersController.approveOrderCancel);
+router.put('/:id/cancel/reject', ordersController.rejectOrderCancel);
+
 // Update order status
 router.put('/:id/status', ordersController.updateOrderStatus);
 

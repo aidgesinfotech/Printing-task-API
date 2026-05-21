@@ -67,7 +67,166 @@ async function initializeDatabase() {
             console.log('⚠️  Payment settings created. Please update Razorpay keys in database.');
         }
 
-        // Check if address and currency columns exist in brand_config table
+        // Create brand_config table (must exist before column checks below)
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS brand_config (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                brandId INT NOT NULL,
+                logo VARCHAR(255),
+                primaryColor VARCHAR(50),
+                twitterURL VARCHAR(255),
+                youtubeURL VARCHAR(255),
+                instagramURL VARCHAR(255),
+                facebookURL VARCHAR(255),
+                mobile VARCHAR(20),
+                email VARCHAR(255),
+                domain VARCHAR(255),
+                address TEXT,
+                currency_symbol VARCHAR(10),
+                currency VARCHAR(10),
+                company_name VARCHAR(255),
+                gst_number VARCHAR(20),
+                pan_number VARCHAR(20),
+                invoice_prefix VARCHAR(20) DEFAULT 'INV',
+                invoice_terms TEXT,
+                invoice_footer_note TEXT,
+                bank_name VARCHAR(255),
+                bank_account_number VARCHAR(50),
+                bank_ifsc VARCHAR(20),
+                bank_account_name VARCHAR(255),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                FOREIGN KEY (brandId) REFERENCES brands(id) ON DELETE CASCADE
+            )
+        `);
+
+        // Create roles table
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS roles (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                name VARCHAR(255) NOT NULL,
+                description TEXT,
+                isActive TINYINT(1) DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            )
+        `);
+
+        // Create pages table (used for permissions)
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS pages (
+                pageId INT AUTO_INCREMENT PRIMARY KEY,
+                name VARCHAR(255) NOT NULL,
+                slug VARCHAR(255),
+                icon VARCHAR(100),
+                isActive TINYINT(1) DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            )
+        `);
+
+        // Create users table (admin panel users)
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS users (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                roleId INT NULL,
+                userType ENUM('SUPER_ADMIN','BRAND_USER') DEFAULT 'BRAND_USER',
+                brandId INT NULL,
+                name VARCHAR(255) NOT NULL,
+                email VARCHAR(255) NOT NULL UNIQUE,
+                password VARCHAR(255) NOT NULL,
+                mobile VARCHAR(20),
+                isActive TINYINT(1) DEFAULT 1,
+                token TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            )
+        `);
+
+        // Create customers table
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS customers (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                name VARCHAR(255) NOT NULL,
+                email VARCHAR(255) NOT NULL UNIQUE,
+                mobile VARCHAR(20),
+                password VARCHAR(255),
+                address TEXT,
+                city VARCHAR(100),
+                state VARCHAR(100),
+                zipCode VARCHAR(20),
+                country VARCHAR(100),
+                brandId INT NOT NULL,
+                isActive TINYINT DEFAULT 1,
+                wallet_balance DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+                account_type ENUM('individual','corporate') NOT NULL DEFAULT 'individual',
+                company_name VARCHAR(255) NULL,
+                gst_number VARCHAR(20) NULL,
+                credit_limit DECIMAL(12,2) NOT NULL DEFAULT 0,
+                credit_used DECIMAL(12,2) NOT NULL DEFAULT 0,
+                custom_discount DECIMAL(5,2) NOT NULL DEFAULT 0,
+                is_corporate_approved TINYINT(1) NOT NULL DEFAULT 0,
+                token TEXT,
+                otp VARCHAR(10),
+                otp_expires_at TIMESTAMP NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                FOREIGN KEY (brandId) REFERENCES brands(id) ON DELETE CASCADE,
+                INDEX idx_brandId (brandId),
+                INDEX idx_email (email),
+                INDEX idx_isActive (isActive)
+            )
+        `);
+
+        // Create files table (for FTP uploads)
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS files (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                url TEXT NOT NULL,
+                directory VARCHAR(500),
+                customerId INT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_directory (directory(255)),
+                INDEX idx_customerId (customerId)
+            )
+        `);
+
+        // Create vendors table
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS vendors (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                brandId INT NOT NULL,
+                name VARCHAR(255) NOT NULL,
+                email VARCHAR(255) NOT NULL,
+                password VARCHAR(255),
+                mobile VARCHAR(20),
+                companyName VARCHAR(255),
+                gstNumber VARCHAR(20),
+                panNumber VARCHAR(20),
+                address TEXT,
+                city VARCHAR(100),
+                state VARCHAR(100),
+                zipCode VARCHAR(20),
+                country VARCHAR(100),
+                bankName VARCHAR(255),
+                accountNumber VARCHAR(50),
+                ifscCode VARCHAR(20),
+                servicesOffered TEXT,
+                equipment TEXT,
+                isActive TINYINT(1) DEFAULT 1,
+                approvalStatus ENUM('pending','approved','rejected','suspended') DEFAULT 'pending',
+                wallet_balance DECIMAL(12,2) NOT NULL DEFAULT 0,
+                rating DECIMAL(3,2) DEFAULT 0,
+                token TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                FOREIGN KEY (brandId) REFERENCES brands(id) ON DELETE CASCADE,
+                INDEX idx_brandId (brandId),
+                INDEX idx_email (email),
+                INDEX idx_approvalStatus (approvalStatus)
+            )
+        `);
+
         const [brandConfigTableColumns] = await db.execute(`SHOW COLUMNS FROM brand_config`);
         const brandConfigColumnNames = brandConfigTableColumns.map(col => col.Field);
 
@@ -456,6 +615,18 @@ async function initializeDatabase() {
             await db.execute(`ALTER TABLE products ADD COLUMN mrp DECIMAL(10,2) NULL AFTER discountedPrice`);
             console.log('Added mrp column to products');
         }
+        if (!productsColumnNames.includes('flow_type')) {
+            await db.execute(`ALTER TABLE products ADD COLUMN flow_type VARCHAR(32) NOT NULL DEFAULT 'ready_made' AFTER pack`);
+            console.log('Added flow_type to products');
+        }
+        if (!productsColumnNames.includes('meta')) {
+            await db.execute(`ALTER TABLE products ADD COLUMN meta TEXT NULL AFTER flow_type`);
+            console.log('Added meta to products');
+        }
+        if (!productsColumnNames.includes('description')) {
+            await db.execute(`ALTER TABLE products ADD COLUMN description TEXT NULL AFTER title`);
+            console.log('Added description to products');
+        }
         // Make typeId nullable (it was NOT NULL before, now optional)
         try {
             await db.execute(`ALTER TABLE products MODIFY COLUMN typeId INT NULL DEFAULT NULL`);
@@ -598,6 +769,14 @@ async function initializeDatabase() {
             await db.execute(`ALTER TABLE customers ADD COLUMN wallet_balance DECIMAL(10,2) NOT NULL DEFAULT 0.00 AFTER isActive`);
         }
 
+        await migrateOrdersCancelFlow();
+        await migrateOrderFlowV2();
+        await migrateWalletTransactionMeta();
+        await createRadioInfluencerModuleTables();
+        await migrateExtendedBookingColumns();
+        await migratePaymentSplitColumns();
+        await migrateCouponCodesModule();
+
     } catch (error) {
         console.error('Database initialization failed:', error);
         throw error;
@@ -671,6 +850,137 @@ async function createDesignStudioTemplatesTable() {
     } catch (error) {
         console.error('Error creating design_studio_templates table:', error);
         throw error;
+    }
+}
+
+async function migrateOrdersCancelFlow() {
+    try {
+        const [orderCols] = await db.execute(`SHOW COLUMNS FROM orders`);
+        const orderFields = orderCols.map((c) => c.Field);
+
+        if (!orderFields.includes('cancel_reason')) {
+            await db.execute(`ALTER TABLE orders ADD COLUMN cancel_reason TEXT NULL`);
+        }
+        if (!orderFields.includes('status_before_cancel')) {
+            await db.execute(`ALTER TABLE orders ADD COLUMN status_before_cancel INT NULL`);
+        }
+        if (!orderFields.includes('cancel_requested_at')) {
+            await db.execute(`ALTER TABLE orders ADD COLUMN cancel_requested_at TIMESTAMP NULL`);
+        }
+        if (!orderFields.includes('wallet_refunded')) {
+            await db.execute(`ALTER TABLE orders ADD COLUMN wallet_refunded TINYINT(1) NOT NULL DEFAULT 0`);
+        }
+
+        const [depositCols] = await db.execute(`SHOW COLUMNS FROM customer_wallet_deposits`);
+        const depositFields = depositCols.map((c) => c.Field);
+        if (!depositFields.includes('order_id')) {
+            await db.execute(`ALTER TABLE customer_wallet_deposits ADD COLUMN order_id INT NULL AFTER customer_id`);
+        }
+        if (!depositFields.includes('transaction_type')) {
+            await db.execute(
+                `ALTER TABLE customer_wallet_deposits ADD COLUMN transaction_type ENUM('deposit','refund') NOT NULL DEFAULT 'deposit' AFTER order_id`
+            );
+        }
+    } catch (error) {
+        console.error('migrateOrdersCancelFlow failed:', error.message);
+    }
+}
+
+/** Migrate legacy 7-step status IDs to new 13-step printing flow (runs once per row). */
+async function migrateOrderFlowV2() {
+    try {
+        const [orderCols] = await db.execute(`SHOW COLUMNS FROM orders`);
+        const orderFields = orderCols.map((c) => c.Field);
+
+        if (!orderFields.includes('order_flow_version')) {
+            await db.execute(
+                `ALTER TABLE orders ADD COLUMN order_flow_version TINYINT NOT NULL DEFAULT 2 COMMENT '1=legacy 7-step, 2=13-step flow'`
+            );
+            await db.execute(`UPDATE orders SET order_flow_version = 1`);
+        }
+
+        const [rows] = await db.execute(
+            `SELECT COUNT(*) AS cnt FROM orders WHERE order_flow_version = 1`
+        );
+        const legacyCount = Number(rows[0]?.cnt || 0);
+        if (!legacyCount) {
+            return;
+        }
+
+        await db.execute(`
+            UPDATE orders SET order_status = CASE order_status
+                WHEN 1 THEN 2
+                WHEN 2 THEN 4
+                WHEN 3 THEN 5
+                WHEN 4 THEN 9
+                WHEN 5 THEN 10
+                WHEN 6 THEN 13
+                WHEN 7 THEN 11
+                ELSE order_status
+            END
+            WHERE order_flow_version = 1
+        `);
+
+        await db.execute(`
+            UPDATE orders SET status_before_cancel = CASE status_before_cancel
+                WHEN 1 THEN 2
+                WHEN 2 THEN 4
+                WHEN 3 THEN 5
+                WHEN 4 THEN 9
+                WHEN 5 THEN 10
+                WHEN 6 THEN 13
+                WHEN 7 THEN 11
+                ELSE status_before_cancel
+            END
+            WHERE order_flow_version = 1 AND status_before_cancel IS NOT NULL
+        `);
+
+        await db.execute(`UPDATE orders SET order_flow_version = 2 WHERE order_flow_version = 1`);
+
+        console.log(`migrateOrderFlowV2: migrated ${legacyCount} orders to 13-step flow`);
+    } catch (error) {
+        console.error('migrateOrderFlowV2 failed:', error.message);
+    }
+}
+
+async function migrateWalletTransactionMeta() {
+    try {
+        const [depositCols] = await db.execute(`SHOW COLUMNS FROM customer_wallet_deposits`);
+        const depositFields = depositCols.map((c) => c.Field);
+
+        if (!depositFields.includes('order_id')) {
+            await db.execute(`ALTER TABLE customer_wallet_deposits ADD COLUMN order_id INT NULL AFTER customer_id`);
+        }
+        if (!depositFields.includes('transaction_type')) {
+            await db.execute(
+                `ALTER TABLE customer_wallet_deposits ADD COLUMN transaction_type ENUM('deposit','refund','order_payment','adjustment') NOT NULL DEFAULT 'deposit' AFTER order_id`
+            );
+        } else {
+            try {
+                await db.execute(
+                    `ALTER TABLE customer_wallet_deposits MODIFY COLUMN transaction_type ENUM('deposit','refund','order_payment','adjustment') NOT NULL DEFAULT 'deposit'`
+                );
+            } catch (e) {
+                // ignore if already extended
+            }
+        }
+        if (!depositFields.includes('entry_type')) {
+            await db.execute(
+                `ALTER TABLE customer_wallet_deposits ADD COLUMN entry_type ENUM('credit','debit') NOT NULL DEFAULT 'credit' AFTER transaction_type`
+            );
+        }
+        if (!depositFields.includes('reason')) {
+            await db.execute(
+                `ALTER TABLE customer_wallet_deposits ADD COLUMN reason VARCHAR(255) NULL AFTER entry_type`
+            );
+        }
+        if (!depositFields.includes('reference_label')) {
+            await db.execute(
+                `ALTER TABLE customer_wallet_deposits ADD COLUMN reference_label VARCHAR(120) NULL AFTER reason`
+            );
+        }
+    } catch (error) {
+        console.error('migrateWalletTransactionMeta failed:', error.message);
     }
 }
 
@@ -755,6 +1065,303 @@ async function createComplaintMessagesTable() {
     } catch (error) {
         console.error('Error creating complaint_messages table:', error);
         throw error;
+    }
+}
+
+/** wallet_amount_paid + gateway_amount_paid + payment_method on payable entities */
+async function ensureColumn(table, column, ddl) {
+    try {
+        const [cols] = await db.execute(`SHOW COLUMNS FROM \`${table}\``);
+        if (!cols.some((c) => c.Field === column)) {
+            await db.execute(`ALTER TABLE \`${table}\` ADD COLUMN ${column} ${ddl}`);
+            console.log(`Added ${table}.${column}`);
+        }
+    } catch (err) {
+        console.warn(`ensureColumn(${table}.${column}):`, err.message);
+    }
+}
+
+/** radio_ads, influencers + booking tables (full schema for wallet/coupon/services) */
+async function createRadioInfluencerModuleTables() {
+    try {
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS radio_ads (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                thumbnail VARCHAR(500) NULL,
+                name VARCHAR(255) NOT NULL,
+                description TEXT NULL,
+                code VARCHAR(100) NOT NULL UNIQUE,
+                station_name VARCHAR(255) NOT NULL,
+                city VARCHAR(255) NULL,
+                state VARCHAR(255) NULL,
+                frequency VARCHAR(50) NULL,
+                language VARCHAR(100) NULL,
+                ad_type ENUM('Jingle','RJ Mention','Spot Ad','Contest','Sponsorship') DEFAULT 'Spot Ad',
+                duration_seconds INT DEFAULT 30,
+                price_per_second DECIMAL(10,2) DEFAULT 0,
+                min_billing DECIMAL(12,2) DEFAULT 0,
+                prime_time_rate DECIMAL(10,2) DEFAULT 0,
+                normal_time_rate DECIMAL(10,2) DEFAULT 0,
+                reach INT DEFAULT 0,
+                listeners_per_day INT DEFAULT 0,
+                benefits JSON NULL,
+                isActive TINYINT(1) DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            )
+        `);
+
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS radio_ad_bookings (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                radioAdId INT NOT NULL,
+                customerId INT NULL,
+                name VARCHAR(255) NOT NULL,
+                company VARCHAR(255) NULL,
+                phone VARCHAR(20) NULL,
+                email VARCHAR(150) NULL,
+                address TEXT NULL,
+                city VARCHAR(100) NULL,
+                state VARCHAR(100) NULL,
+                country VARCHAR(100) NULL,
+                pincode VARCHAR(20) NULL,
+                notes TEXT NULL,
+                ad_type VARCHAR(100) NULL,
+                duration_seconds INT DEFAULT 30,
+                total_spots INT DEFAULT 1,
+                amount DECIMAL(12,2) DEFAULT 0,
+                script_files JSON NULL,
+                audio_files JSON NULL,
+                startDate DATE NULL,
+                endDate DATE NULL,
+                paymentStatus ENUM('Pending','Paid','Cancelled') DEFAULT 'Pending',
+                booking_status VARCHAR(50) DEFAULT 'order_received',
+                status_history JSON NULL,
+                razorpayOrderId VARCHAR(255) NULL,
+                razorpayPaymentId VARCHAR(255) NULL,
+                razorpaySignature VARCHAR(500) NULL,
+                wallet_amount_paid DECIMAL(12,2) NOT NULL DEFAULT 0,
+                gateway_amount_paid DECIMAL(12,2) NOT NULL DEFAULT 0,
+                payment_method VARCHAR(20) NULL,
+                coupon_id INT NULL,
+                coupon_code VARCHAR(64) NULL,
+                coupon_discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_radioAdId (radioAdId),
+                INDEX idx_customerId (customerId)
+            )
+        `);
+
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS influencers (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                thumbnail VARCHAR(500) NULL,
+                name VARCHAR(255) NOT NULL,
+                description TEXT NULL,
+                code VARCHAR(100) NOT NULL UNIQUE,
+                platform ENUM('Instagram','YouTube','Facebook','Twitter','LinkedIn','TikTok','Other') DEFAULT 'Instagram',
+                username VARCHAR(255) NULL,
+                category VARCHAR(255) NULL,
+                city VARCHAR(255) NULL,
+                state VARCHAR(255) NULL,
+                gender ENUM('Male','Female','Other') DEFAULT 'Male',
+                influencer_type ENUM('Nano','Micro','Macro','Mega') DEFAULT 'Micro',
+                followers INT DEFAULT 0,
+                avg_likes INT DEFAULT 0,
+                avg_comments INT DEFAULT 0,
+                avg_reel_plays INT DEFAULT 0,
+                engagement_rate DECIMAL(5,2) DEFAULT 0,
+                price_per_post DECIMAL(12,2) DEFAULT 0,
+                price_per_reel DECIMAL(12,2) DEFAULT 0,
+                price_per_story DECIMAL(12,2) DEFAULT 0,
+                price_per_video DECIMAL(12,2) DEFAULT 0,
+                benefits JSON NULL,
+                isActive TINYINT(1) DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            )
+        `);
+
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS influencer_bookings (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                influencerId INT NOT NULL,
+                customerId INT NULL,
+                name VARCHAR(255) NOT NULL,
+                company VARCHAR(255) NULL,
+                phone VARCHAR(20) NULL,
+                email VARCHAR(150) NULL,
+                address TEXT NULL,
+                city VARCHAR(100) NULL,
+                state VARCHAR(100) NULL,
+                country VARCHAR(100) NULL,
+                pincode VARCHAR(20) NULL,
+                notes TEXT NULL,
+                content_type VARCHAR(50) DEFAULT 'Post',
+                quantity INT DEFAULT 1,
+                amount DECIMAL(12,2) DEFAULT 0,
+                brief_files JSON NULL,
+                services JSON NULL,
+                startDate DATE NULL,
+                endDate DATE NULL,
+                paymentStatus ENUM('Pending','Paid','Cancelled') DEFAULT 'Pending',
+                booking_status VARCHAR(50) DEFAULT 'order_received',
+                status_history JSON NULL,
+                razorpayOrderId VARCHAR(255) NULL,
+                razorpayPaymentId VARCHAR(255) NULL,
+                razorpaySignature VARCHAR(500) NULL,
+                wallet_amount_paid DECIMAL(12,2) NOT NULL DEFAULT 0,
+                gateway_amount_paid DECIMAL(12,2) NOT NULL DEFAULT 0,
+                payment_method VARCHAR(20) NULL,
+                coupon_id INT NULL,
+                coupon_code VARCHAR(64) NULL,
+                coupon_discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_influencerId (influencerId),
+                INDEX idx_customerId (customerId)
+            )
+        `);
+
+        console.log('radio/influencer module tables ensured');
+    } catch (err) {
+        console.warn('createRadioInfluencerModuleTables:', err.message);
+    }
+}
+
+/** Backfill columns on existing booking tables (hoarding, radio, influencer). */
+async function migrateExtendedBookingColumns() {
+    const hoardingBookingCols = [
+        ['base_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0'],
+        ['extras_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0'],
+        ['selected_extras', 'JSON NULL'],
+        ['price_per_day', 'DECIMAL(10,2) NOT NULL DEFAULT 0'],
+        ['design_files', 'JSON NULL']
+    ];
+    for (const [col, ddl] of hoardingBookingCols) {
+        await ensureColumn('bookings', col, ddl);
+    }
+
+    const radioCols = [
+        ['booking_status', "VARCHAR(50) NOT NULL DEFAULT 'order_received'"],
+        ['status_history', 'JSON NULL']
+    ];
+    for (const [col, ddl] of radioCols) {
+        await ensureColumn('radio_ad_bookings', col, ddl);
+    }
+
+    const influencerCols = [
+        ['services', 'JSON NULL'],
+        ['booking_status', "VARCHAR(50) NOT NULL DEFAULT 'order_received'"],
+        ['status_history', 'JSON NULL']
+    ];
+    for (const [col, ddl] of influencerCols) {
+        await ensureColumn('influencer_bookings', col, ddl);
+    }
+
+    // content_type as VARCHAR supports Post, Reel, Story, Video, Live, Package
+    try {
+        const [cols] = await db.execute('SHOW COLUMNS FROM influencer_bookings LIKE \'content_type\'');
+        if (cols.length && String(cols[0].Type || '').startsWith('enum')) {
+            await db.execute(
+                'ALTER TABLE influencer_bookings MODIFY COLUMN content_type VARCHAR(50) DEFAULT \'Post\''
+            );
+            console.log('influencer_bookings.content_type widened to VARCHAR');
+        }
+    } catch (err) {
+        console.warn('migrateExtendedBookingColumns content_type:', err.message);
+    }
+}
+
+async function migratePaymentSplitColumns() {
+    const tables = ['orders', 'bookings', 'radio_ad_bookings', 'influencer_bookings'];
+    for (const table of tables) {
+        try {
+            const [cols] = await db.execute(`SHOW COLUMNS FROM ${table}`);
+            const fields = cols.map((c) => c.Field);
+            if (!fields.includes('wallet_amount_paid')) {
+                await db.execute(
+                    `ALTER TABLE ${table} ADD COLUMN wallet_amount_paid DECIMAL(12,2) NOT NULL DEFAULT 0`
+                );
+            }
+            if (!fields.includes('gateway_amount_paid')) {
+                await db.execute(
+                    `ALTER TABLE ${table} ADD COLUMN gateway_amount_paid DECIMAL(12,2) NOT NULL DEFAULT 0`
+                );
+            }
+            if (!fields.includes('payment_method')) {
+                await db.execute(
+                    `ALTER TABLE ${table} ADD COLUMN payment_method VARCHAR(20) NULL DEFAULT NULL`
+                );
+            }
+        } catch (err) {
+            console.warn(`migratePaymentSplitColumns(${table}):`, err.message);
+        }
+    }
+}
+
+async function migrateCouponCodesModule() {
+    try {
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS coupon_codes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                title VARCHAR(255) NOT NULL,
+                code VARCHAR(64) NOT NULL,
+                discount_type ENUM('percentage','flat') NOT NULL DEFAULT 'percentage',
+                discount_value DECIMAL(12,2) NOT NULL DEFAULT 0,
+                applies_to ENUM('all','products','design_purchase','hoardings','radio','influencers') NOT NULL DEFAULT 'all',
+                per_user_limit ENUM('once','unlimited') NOT NULL DEFAULT 'once',
+                max_uses_total INT NULL,
+                uses_count INT NOT NULL DEFAULT 0,
+                min_order_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+                max_discount_amount DECIMAL(12,2) NULL,
+                valid_from DATETIME NULL,
+                valid_until DATETIME NULL,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uk_coupon_code (code)
+            )
+        `);
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS coupon_redemptions (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                coupon_id INT NOT NULL,
+                customer_id INT NOT NULL,
+                entity_type ENUM('order','booking','radio_booking','influencer_booking') NOT NULL,
+                entity_id INT NOT NULL,
+                discount_amount DECIMAL(12,2) NOT NULL,
+                code_snapshot VARCHAR(64) NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_coupon_customer (coupon_id, customer_id),
+                INDEX idx_entity (entity_type, entity_id),
+                INDEX idx_customer (customer_id)
+            )
+        `);
+    } catch (err) {
+        console.warn('migrateCouponCodesModule tables:', err.message);
+    }
+
+    const tables = ['orders', 'bookings', 'radio_ad_bookings', 'influencer_bookings'];
+    for (const table of tables) {
+        try {
+            const [cols] = await db.execute(`SHOW COLUMNS FROM ${table}`);
+            const fields = cols.map((c) => c.Field);
+            if (!fields.includes('coupon_id')) {
+                await db.execute(`ALTER TABLE ${table} ADD COLUMN coupon_id INT NULL DEFAULT NULL`);
+            }
+            if (!fields.includes('coupon_code')) {
+                await db.execute(`ALTER TABLE ${table} ADD COLUMN coupon_code VARCHAR(64) NULL DEFAULT NULL`);
+            }
+            if (!fields.includes('coupon_discount_amount')) {
+                await db.execute(
+                    `ALTER TABLE ${table} ADD COLUMN coupon_discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0`
+                );
+            }
+        } catch (err) {
+            console.warn(`migrateCouponCodesModule(${table}):`, err.message);
+        }
     }
 }
 

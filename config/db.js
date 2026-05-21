@@ -42,7 +42,7 @@ async function withRetry(fn, args, opts = {}) {
 const pool = mysql.createPool({
     host: process.env.DB_HOST,
     user: process.env.DB_USER,
-    port: process.env.DB_PORT,
+    port: process.env.DB_PORT ? Number(process.env.DB_PORT) : 3306,
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME,
     waitForConnections: true,
@@ -69,5 +69,9 @@ const _query = db.query.bind(db);
 
 db.execute = async (...args) => withRetry(_execute, args);
 db.query = async (...args) => withRetry(_query, args);
+
+// Expose getConnection for transaction support (returns a promise-based connection)
+const _getConnection = db.getConnection.bind(db);
+db.getConnection = async () => withRetry(_getConnection, []);
 
 module.exports = db;

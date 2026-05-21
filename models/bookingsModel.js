@@ -6,8 +6,10 @@ const Bookings = {
       hoardingId, customerId, name, company, address, city, state, country, pincode,
       phone, email, notes, totalDays, amount, base_amount, extras_amount, selected_extras,
       price_per_day, design_files, paymentStatus, startDate, endDate,
-      razorpayOrderId, razorpayPaymentId, razorpaySignature, razorpayInvoiceUrl
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+      razorpayOrderId, razorpayPaymentId, razorpaySignature, razorpayInvoiceUrl,
+      wallet_amount_paid, gateway_amount_paid, payment_method,
+      coupon_id, coupon_code, coupon_discount_amount
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
 
     const params = [
       data.hoardingId,
@@ -35,10 +37,17 @@ const Bookings = {
       data.razorpayOrderId || null,
       data.razorpayPaymentId || null,
       data.razorpaySignature || null,
-      data.razorpayInvoiceUrl || null
+      data.razorpayInvoiceUrl || null,
+      data.walletAmountPaid || 0,
+      data.gatewayAmountPaid || 0,
+      data.paymentMethod || null,
+      data.couponId || null,
+      data.couponCode || null,
+      data.couponDiscountAmount || 0
     ];
 
-    const [result] = await db.execute(sql, params);
+    const executor = data.executor || db;
+    const [result] = await executor.execute(sql, params);
     return { status: 'success', data: { id: result.insertId } };
   },
 

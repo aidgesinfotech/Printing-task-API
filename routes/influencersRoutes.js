@@ -6,8 +6,9 @@ const { auth } = require('../middlewares/auth');
 // Public
 router.get('/', ctrl.getAll);
 // Specific routes BEFORE /:id wildcard
+router.post('/bookings/complete', ctrl.completePaidBooking);
 router.post('/bookings/razorpay/create', ctrl.createRazorpayOrder);
-router.post('/bookings/razorpay/verify', ctrl.verifyPayment);
+router.post('/bookings/razorpay/verify', ctrl.completePaidBooking);
 router.post('/bookings', ctrl.createBooking);
 router.get('/bookings', ctrl.getAllBookings);
 router.get('/bookings/:id', ctrl.getBookingById);

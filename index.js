@@ -3,6 +3,20 @@ const express = require('express');
 const bodyParser = require('body-parser');
 const cors = require('cors');
 
+// ── DB init guard (runs once per cold start on Vercel) ──────────────────────
+let dbInitialized = false;
+let dbInitPromise = null;
+
+async function ensureDbInitialized() {
+  if (dbInitialized) return;
+  if (dbInitPromise) return dbInitPromise;
+  const initializeDatabase = require('./config/initDb');
+  dbInitPromise = initializeDatabase()
+    .then(() => { dbInitialized = true; dbInitPromise = null; })
+    .catch((err) => { dbInitPromise = null; console.error('DB init error:', err); });
+  return dbInitPromise;
+}
+
 const fileuploadRoutes = require("./routes/fileuploadRoutes");
 const customerUploadsRoutes = require('./routes/customerUploadsRoutes');
 
@@ -47,6 +61,7 @@ const radioAdsRoutes = require('./routes/radioAdsRoutes');
 const influencersRoutes = require('./routes/influencersRoutes');
 const razorpayRoutes = require('./routes/razorpayRoutes');
 const testimonialsRoutes = require('./routes/testimonialsRoutes');
+const couponsRoutes = require('./routes/couponsRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -54,7 +69,10 @@ const PORT = process.env.PORT || 3000;
 app.set('trust proxy', true);
 
 const corsOptions = {
-  origin: '*',
+  // `origin: '*'` is invalid together with `credentials: true` in browsers
+  origin: process.env.CORS_ORIGIN
+    ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim())
+    : true,
   methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
   credentials: true,
   optionsSuccessStatus: 204
@@ -62,6 +80,17 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 app.use(bodyParser.json({ limit: '50mb' }));
+
+// ── Ensure DB is initialized on every request (Vercel serverless safe) ──────
+app.use(async (req, res, next) => {
+  try {
+    await ensureDbInitialized();
+    next();
+  } catch (err) {
+    console.error('DB init middleware error:', err);
+    next(); // Don't block requests even if init fails
+  }
+});
 
 // Health check endpoint for Vercel
 app.get('/health', (req, res) => {
@@ -112,6 +141,7 @@ app.use('/api/radio-ads', radioAdsRoutes);
 app.use('/api/influencers', influencersRoutes);
 app.use('/api/razorpay', razorpayRoutes);
 app.use('/api/testimonials', testimonialsRoutes);
+app.use('/api/coupons', couponsRoutes);
 
 // Error handling middleware
 app.use((err, req, res, next) => {

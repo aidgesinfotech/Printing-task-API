@@ -145,7 +145,7 @@ exports.vendorLogin = async (req, res) => {
 
         const token = jwt.sign(
             { vendorId: vendor.id, email: vendor.email, brandId: vendor.brandId },
-            process.env.JWT_SECRET || 'your-secret-key',
+            process.env.JWT_KEY || process.env.JWT_SECRET || 'your-secret-key',
             { expiresIn: '24h' }
         );
 

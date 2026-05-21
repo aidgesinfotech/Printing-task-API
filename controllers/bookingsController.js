@@ -1,5 +1,12 @@
 const Bookings = require('../models/bookingsModel');
 const db = require('../config/db');
+const {
+  resolvePaymentSplit,
+  debitWalletForPayment,
+  roundMoney
+} = require('../services/walletPaymentService');
+const { validateCouponInTransaction, recordCouponUse } = require('../services/couponService');
+const { verifyRazorpayGatewayPayment } = require('../services/paymentCompletionHelper');
 
 function isValidDateString(val) {
   const d = new Date(val);
@@ -59,7 +66,10 @@ exports.getBookingById = async (req, res) => {
 };
 
 exports.createBooking = async (req, res) => {
+  let conn = null;
+  let tx = false;
   try {
+    const body = req.body;
     const {
       hoardingId,
       customerId,
@@ -77,8 +87,18 @@ exports.createBooking = async (req, res) => {
       amount,
       paymentStatus,
       startDate,
-      endDate
-    } = req.body;
+      endDate,
+      razorpayOrderId,
+      razorpayPaymentId,
+      razorpaySignature,
+      baseAmount,
+      extrasAmount,
+      pricePerDay,
+      selectedExtras,
+      designFiles,
+      walletAmount: walletAmountBody,
+      couponCode
+    } = body;
 
     if (!hoardingId || !name || !startDate || !endDate) {
       return res.status(400).json({ error: 'hoardingId, name, startDate and endDate are required' });
@@ -94,28 +114,89 @@ exports.createBooking = async (req, res) => {
       return res.status(400).json({ error: 'endDate must be greater than or equal to startDate' });
     }
 
-    // Ensure hoarding exists
     const [hRows] = await db.execute('SELECT id, price FROM hoardings WHERE id = ?', [hoardingId]);
     if (!hRows || hRows.length === 0) {
       return res.status(400).json({ error: 'Invalid hoardingId' });
     }
 
-    // If totalDays/amount not provided, compute from dates and price
     const diffTime = end.getTime() - start.getTime();
     const computedDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
     const hoardingPrice = Number(hRows[0].price || 0);
     const computedAmount = computedDays * hoardingPrice;
 
     const finalTotalDays = totalDays ? Number(totalDays) : computedDays;
-    const finalAmount = amount ? Number(amount) : computedAmount;
+    const finalAmount = roundMoney(amount ? Number(amount) : computedAmount);
 
     if (finalTotalDays < 1) {
       return res.status(400).json({ error: 'totalDays must be at least 1' });
     }
 
+    const custId = customerId ? Number(customerId) : null;
+    const isPaidRequest =
+      String(paymentStatus || '').toLowerCase() === 'paid' ||
+      !!razorpayPaymentId ||
+      (walletAmountBody !== undefined && walletAmountBody !== null);
+
+    let split = {
+      walletAmount: 0,
+      gatewayAmount: finalAmount,
+      paymentMethod: 'razorpay'
+    };
+
+    let payableForBooking = finalAmount;
+    let couponMeta = null;
+
+    if (isPaidRequest && custId) {
+      conn = await db.getConnection();
+      await conn.beginTransaction();
+      tx = true;
+
+      if (couponCode && String(couponCode).trim()) {
+        const vr = await validateCouponInTransaction(conn, {
+          rawCode: couponCode,
+          requestedScope: 'hoardings',
+          subtotal: finalAmount,
+          customerId: custId
+        });
+        if (!vr.ok) {
+          await conn.rollback();
+          tx = false;
+          return res.status(400).json({ error: vr.message });
+        }
+        payableForBooking = vr.payableTotal;
+        couponMeta = { id: vr.coupon.id, code: vr.codeSnapshot, discount: vr.discountAmount };
+      }
+
+      split = await resolvePaymentSplit(
+        {
+          customerId: custId,
+          totalAmount: payableForBooking,
+          walletAmountRequested:
+            walletAmountBody !== undefined && walletAmountBody !== null
+              ? walletAmountBody
+              : undefined
+        },
+        conn
+      );
+
+      try {
+        await verifyRazorpayGatewayPayment(split, {
+          razorpayOrderId,
+          razorpayPaymentId,
+          razorpaySignature
+        });
+      } catch (payErr) {
+        await conn.rollback();
+        tx = false;
+        return res.status(400).json({ error: payErr.message });
+      }
+    }
+
+    const bookingRef = `HBD-${Date.now()}`;
     const result = await Bookings.create({
+      executor: conn || undefined,
       hoardingId: Number(hoardingId),
-      customerId: customerId ? Number(customerId) : null,
+      customerId: custId,
       name,
       company,
       address,
@@ -127,20 +208,78 @@ exports.createBooking = async (req, res) => {
       email,
       notes,
       totalDays: finalTotalDays,
-      amount: finalAmount,
-      paymentStatus: paymentStatus || 'Pending',
+      amount: isPaidRequest && custId ? payableForBooking : finalAmount,
+      baseAmount: baseAmount ?? finalAmount,
+      extrasAmount: extrasAmount || 0,
+      pricePerDay: pricePerDay || 0,
+      selectedExtras: selectedExtras || null,
+      designFiles: designFiles || null,
+      paymentStatus: isPaidRequest ? 'paid' : paymentStatus || 'Pending',
       startDate,
-      endDate
+      endDate,
+      razorpayOrderId: split.gatewayAmount > 0 ? razorpayOrderId : null,
+      razorpayPaymentId: split.gatewayAmount > 0 ? razorpayPaymentId : null,
+      razorpaySignature: split.gatewayAmount > 0 ? razorpaySignature : null,
+      walletAmountPaid: split.walletAmount,
+      gatewayAmountPaid: split.gatewayAmount,
+      paymentMethod: isPaidRequest ? split.paymentMethod : null,
+      couponId: couponMeta ? couponMeta.id : null,
+      couponCode: couponMeta ? couponMeta.code : null,
+      couponDiscountAmount: couponMeta ? couponMeta.discount : 0
     });
+
+    if (isPaidRequest && custId && couponMeta && couponMeta.discount > 0 && result?.data?.id) {
+      await recordCouponUse(conn, {
+        couponId: couponMeta.id,
+        customerId: custId,
+        entityType: 'booking',
+        entityId: result.data.id,
+        discountAmount: couponMeta.discount,
+        codeSnapshot: couponMeta.code
+      });
+    }
+
+    if (isPaidRequest && custId && split.walletAmount > 0) {
+      await debitWalletForPayment(conn, {
+        customerId: custId,
+        amount: split.walletAmount,
+        referenceLabel: bookingRef,
+        orderId: result.data.id,
+        reason: `Hoarding booking · ${bookingRef}`,
+        notes: `₹${split.walletAmount} from wallet`
+      });
+    }
+
+    if (tx) {
+      await conn.commit();
+      tx = false;
+    }
 
     return res.status(201).json({
       status: 'success',
       message: 'Booking created successfully',
-      data: result.data
+      data: {
+        ...result.data,
+        bookingId: result.data.id,
+        walletAmountPaid: split.walletAmount,
+        gatewayAmountPaid: split.gatewayAmount,
+        paymentMethod: split.paymentMethod
+      }
     });
   } catch (err) {
+    if (conn && tx) {
+      try {
+        await conn.rollback();
+      } catch (_) {}
+    }
     console.error('Error creating booking:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return res.status(500).json({ error: err.message || 'Internal server error' });
+  } finally {
+    if (conn) {
+      try {
+        conn.release();
+      } catch (_) {}
+    }
   }
 };
 
