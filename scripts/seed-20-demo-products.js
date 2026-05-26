@@ -115,6 +115,45 @@ function frameVars(sizeOptions) {
   ];
 }
 
+const mockupCard = {
+  enabled: true,
+  showSafeMargin: true,
+  showLowResWarning: true,
+  useProductImageAsBase: true,
+  views: [
+    {
+      id: 'front',
+      label: 'Front',
+      baseImage: '',
+      printArea: { top: 28, left: 18, width: 64, height: 44, borderRadius: 3 },
+      clickable: true
+    },
+    {
+      id: 'back',
+      label: 'Back',
+      baseImage: '',
+      printArea: { top: 28, left: 18, width: 64, height: 44, borderRadius: 3 },
+      clickable: true
+    }
+  ]
+};
+
+const mockupFrame = {
+  enabled: true,
+  showSafeMargin: true,
+  showLowResWarning: true,
+  useProductImageAsBase: true,
+  views: [
+    {
+      id: 'preview',
+      label: 'Preview',
+      baseImage: '',
+      printArea: { top: 14, left: 12, width: 76, height: 72, borderRadius: 2 },
+      clickable: true
+    }
+  ]
+};
+
 const metaPrinting = {
   design: {
     width: 1050,
@@ -137,8 +176,10 @@ const metaPrinting = {
     designStudio: true,
     fileUpload: true,
     templates: true,
-    whatsappDesign: true
-  }
+    whatsappDesign: true,
+    liveMockup: true
+  },
+  mockup: mockupCard
 };
 
 const metaEnvelope = {
@@ -160,7 +201,8 @@ const metaFrame = {
     note: 'Upload high-resolution photos (300 DPI) for sharp prints.',
     dimensionsNote: 'Recommended 300 DPI at selected frame size.'
   },
-  features: { designStudio: true, fileUpload: true, templates: false, whatsappDesign: true }
+  features: { designStudio: true, fileUpload: true, templates: false, whatsappDesign: true, liveMockup: true },
+  mockup: mockupFrame
 };
 
 function gallery(main, ...extra) {

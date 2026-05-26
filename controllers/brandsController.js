@@ -1,6 +1,41 @@
 const Brands = require('../models/brandsModel');
 const BrandConfig = require('../models/brandConfigModel');
 
+/** Same fields as GET /api/brand-config/getBrandConfig `data` + brand identity. */
+function mapPublicBrandPayload(brand, configRow) {
+    if (!brand || !configRow) return null;
+    return {
+        ...configRow,
+        brandCode: brand.brandCode,
+        brandName: brand.brandName || configRow.company_name || '',
+        whiteLogo: configRow.whiteLogo || brand.whiteLogo || '',
+        blackLogo: configRow.blackLogo || brand.blackLogo || '',
+        logo: configRow.logo || configRow.whiteLogo || configRow.blackLogo || brand.blackLogo || brand.whiteLogo || '',
+        primaryColor: configRow.primaryColor || brand.primaryColor || '',
+        mobile: configRow.mobile || brand.mobile || '',
+        email: configRow.email || brand.email || '',
+        domain: configRow.domain != null && configRow.domain !== '' ? configRow.domain : (brand.domain || null),
+        address: configRow.address || '',
+        facebookURL: configRow.facebookURL || '',
+        instagramURL: configRow.instagramURL || '',
+        youtubeURL: configRow.youtubeURL || '',
+        twitterURL: configRow.twitterURL || '',
+        linkedinURL: configRow.linkedinURL || '',
+        currency_symbol: configRow.currency_symbol || '₹',
+        currency: configRow.currency || 'INR',
+        company_name: configRow.company_name || brand.brandName || '',
+        gst_number: configRow.gst_number || '',
+        pan_number: configRow.pan_number || '',
+        invoice_prefix: configRow.invoice_prefix || 'INV',
+        invoice_terms: configRow.invoice_terms || '',
+        invoice_footer_note: configRow.invoice_footer_note || '',
+        bank_name: configRow.bank_name || '',
+        bank_account_number: configRow.bank_account_number || '',
+        bank_ifsc: configRow.bank_ifsc || '',
+        bank_account_name: configRow.bank_account_name || ''
+    };
+}
+
 exports.createBrand = async (req, res) => {
     try {
 
@@ -155,32 +190,10 @@ exports.getBrandingByCode = async (req, res) => {
             return res.status(404).json({ error: 'Brand config not found' });
         }
 
+        const data = mapPublicBrandPayload(brand, brandConfig.data);
         return res.status(200).json({
             status: 'success',
-            data: {
-                brandCode: brand.brandCode,
-                brandName: brand.brandName,
-                whiteLogo: brandConfig.data.whiteLogo || '',
-                blackLogo: brandConfig.data.blackLogo || '',
-                primaryColor: brandConfig.data.primaryColor || '',
-                mobile: brandConfig.data.mobile || '',
-                email: brandConfig.data.email || '',
-                address: brandConfig.data.address || '',
-                domain: brandConfig.data.domain || null,
-                currency_symbol: brandConfig.data.currency_symbol || '₹',
-                currency: brandConfig.data.currency || 'INR',
-                // Invoice / GST fields
-                company_name: brandConfig.data.company_name || '',
-                gst_number: brandConfig.data.gst_number || '',
-                pan_number: brandConfig.data.pan_number || '',
-                invoice_prefix: brandConfig.data.invoice_prefix || 'INV',
-                invoice_terms: brandConfig.data.invoice_terms || '',
-                invoice_footer_note: brandConfig.data.invoice_footer_note || '',
-                bank_name: brandConfig.data.bank_name || '',
-                bank_account_number: brandConfig.data.bank_account_number || '',
-                bank_ifsc: brandConfig.data.bank_ifsc || '',
-                bank_account_name: brandConfig.data.bank_account_name || ''
-            }
+            data
         });
     } catch (err) {
         console.error('Error fetching Branding by code:', err);

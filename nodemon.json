@@ -1,0 +1,7 @@
+{
+  "watch": ["index.js", "routes", "config", "controllers", "middleware"],
+  "ext": "js,json",
+  "events": {
+    "restart": "node scripts/ensure-port-free.js"
+  }
+}

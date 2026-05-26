@@ -81,6 +81,16 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.use(bodyParser.json({ limit: '50mb' }));
 
+// Health check — no DB wait (fast probe for dev / monitoring)
+app.get('/health', (req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    message: 'API is running',
+    port: PORT,
+    dbInitialized
+  });
+});
+
 // ── Ensure DB is initialized on every request (Vercel serverless safe) ──────
 app.use(async (req, res, next) => {
   try {
@@ -90,11 +100,6 @@ app.use(async (req, res, next) => {
     console.error('DB init middleware error:', err);
     next(); // Don't block requests even if init fails
   }
-});
-
-// Health check endpoint for Vercel
-app.get('/health', (req, res) => {
-  res.status(200).json({ status: 'ok', message: 'API is running' });
 });
 
 app.use("/api/file", fileuploadRoutes);
@@ -158,12 +163,46 @@ module.exports = app;
 // Start server only if running locally (not on Vercel)
 if (require.main === module) {
   const initializeDatabase = require('./config/initDb');
-  initializeDatabase().then(() => {
-    app.listen(PORT, () => {
+
+  let server = null;
+
+  function startServer() {
+    server = app.listen(PORT, () => {
       console.log(`Server is running on http://localhost:${PORT}`);
     });
-  }).catch(err => {
-    console.error('Failed to start server:', err);
-    process.exit(1);
+
+    server.on('error', (err) => {
+      if (err.code === 'EADDRINUSE') {
+        console.error(`\nPort ${PORT} is already in use.`);
+        console.error('Run: npm run prestart   (or close the other terminal running the API)\n');
+        process.exit(1);
+      }
+      console.error('Server listen error:', err);
+      process.exit(1);
+    });
+
+    return server;
+  }
+
+  function shutdown(signal) {
+    if (!server) return process.exit(0);
+    console.log(`\n${signal}: closing server...`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(1), 5000);
+  }
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGUSR2', () => {
+    if (server) {
+      server.close();
+    }
   });
+
+  initializeDatabase()
+    .then(() => startServer())
+    .catch((err) => {
+      console.error('Failed to start server:', err);
+      process.exit(1);
+    });
 }
