@@ -4,6 +4,7 @@ const hoardingsController = require('../controllers/hoardingsController');
 const { auth } = require('../middlewares/auth');
 
 // Public routes
+router.get('/filters', hoardingsController.getHoardingFilterOptions);
 router.get('/cities', hoardingsController.getHoardingCities);
 router.get('/', hoardingsController.getAllHoardings);
 router.get('/:id', hoardingsController.getHordingById);

@@ -73,6 +73,9 @@ async function initializeDatabase() {
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 brandId INT NOT NULL,
                 logo VARCHAR(255),
+                whiteLogo TEXT,
+                blackLogo TEXT,
+                favicon TEXT,
                 primaryColor VARCHAR(50),
                 twitterURL VARCHAR(255),
                 youtubeURL VARCHAR(255),
@@ -229,6 +232,16 @@ async function initializeDatabase() {
 
         const [brandConfigTableColumns] = await db.execute(`SHOW COLUMNS FROM brand_config`);
         const brandConfigColumnNames = brandConfigTableColumns.map(col => col.Field);
+
+        if (!brandConfigColumnNames.includes('whiteLogo')) {
+            await db.execute(`ALTER TABLE brand_config ADD COLUMN whiteLogo TEXT AFTER logo`);
+        }
+        if (!brandConfigColumnNames.includes('blackLogo')) {
+            await db.execute(`ALTER TABLE brand_config ADD COLUMN blackLogo TEXT AFTER whiteLogo`);
+        }
+        if (!brandConfigColumnNames.includes('favicon')) {
+            await db.execute(`ALTER TABLE brand_config ADD COLUMN favicon TEXT AFTER blackLogo`);
+        }
 
         if (!brandConfigColumnNames.includes('address')) {
             await db.execute(`ALTER TABLE brand_config ADD COLUMN address TEXT AFTER domain`);

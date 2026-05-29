@@ -506,29 +506,54 @@ exports.getB2BPrice = async (req, res) => {
         const discount = isCorporate ? parseFloat(cust.custom_discount) : 0;
 
         const { productId } = req.params;
-        const [prodRows] = await db.execute(`SELECT variations FROM products WHERE id=?`, [productId]);
+        const [prodRows] = await db.execute(`SELECT variations, meta FROM products WHERE id=?`, [productId]);
         if (!prodRows.length) return res.status(404).json({ error: 'Product not found' });
 
         let variations = [];
         try { variations = JSON.parse(prodRows[0].variations || '[]'); } catch { variations = []; }
+
+        let meta = {};
+        try { meta = JSON.parse(prodRows[0].meta || '{}'); } catch { meta = {}; }
+
+        const applyPct = (price) => {
+            const p = parseFloat(price);
+            if (!p || Number.isNaN(p)) return null;
+            return Math.round(p * (1 - discount / 100) * 100) / 100;
+        };
 
         // Apply B2B discount to each option price
         const b2bVariations = variations.map((group) => ({
             ...group,
             options: (group.options || []).map((opt) => ({
                 ...opt,
-                b2bPrice: opt.b2bPrice || (opt.price ? Math.round(opt.price * (1 - discount / 100) * 100) / 100 : 0),
+                b2bPrice: opt.b2bPrice != null && opt.b2bPrice !== ''
+                    ? parseFloat(opt.b2bPrice)
+                    : applyPct(opt.price),
                 retailPrice: opt.price,
                 discountApplied: discount
             }))
         }));
+
+        let variationCombinations = Array.isArray(meta.variationCombinations) ? meta.variationCombinations : [];
+        if (variationCombinations.length && isCorporate) {
+            variationCombinations = variationCombinations.map((c) => {
+                const retail = c.price != null ? parseFloat(c.price) : null;
+                let b2b = c.b2bPrice != null && c.b2bPrice !== '' ? parseFloat(c.b2bPrice) : null;
+                if ((b2b == null || Number.isNaN(b2b)) && retail != null && !Number.isNaN(retail)) {
+                    b2b = applyPct(retail);
+                }
+                return { ...c, b2bPrice: b2b, retailPrice: retail };
+            });
+        }
 
         res.json({
             status: 'success',
             data: {
                 isCorporate,
                 discountPercent: discount,
-                variations: b2bVariations
+                variations: b2bVariations,
+                variationPricingMode: meta.variationPricingMode || 'option',
+                variationCombinations
             }
         });
     } catch (err) {

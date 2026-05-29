@@ -1,5 +1,72 @@
 const db = require('../config/db');
 
+function normalizeStr(v) {
+    if (typeof v !== 'string') return '';
+    return v.trim();
+}
+
+function applyHoardingsWhere({ search, city, state, location, type, visibility, size, facing, company, code }, params) {
+    let where = ' WHERE 1=1';
+
+    if (search) {
+        where += ' AND (name LIKE ? OR code LIKE ? OR location LIKE ?)';
+        params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+    }
+
+    if (code) {
+        where += ' AND code = ?';
+        params.push(code);
+    }
+
+    if (state) {
+        where += ' AND state = ?';
+        params.push(state);
+    }
+    if (city) {
+        where += ' AND city = ?';
+        params.push(city);
+    }
+    if (location) {
+        where += ' AND location = ?';
+        params.push(location);
+    }
+
+    if (type) {
+        where += ' AND type = ?';
+        params.push(type);
+    }
+    if (visibility) {
+        where += ' AND visibility = ?';
+        params.push(visibility);
+    }
+    if (size) {
+        where += ' AND size = ?';
+        params.push(size);
+    }
+    if (facing) {
+        where += ' AND facing = ?';
+        params.push(facing);
+    }
+    if (company) {
+        where += ' AND company = ?';
+        params.push(company);
+    }
+
+    return where;
+}
+
+async function getDistinctValues(column, whereSql, whereParams) {
+    const [rows] = await db.query(
+        `SELECT DISTINCT ${column} AS v
+         FROM hoardings
+         ${whereSql}
+           AND ${column} IS NOT NULL AND ${column} != ''
+         ORDER BY ${column} ASC`,
+        whereParams
+    );
+    return rows.map(r => r.v);
+}
+
 // Helper: calculate per-day price based on slabs
 function getPricePerDay(pricingSlabs, totalDays, basePrice) {
     if (!pricingSlabs || !Array.isArray(pricingSlabs) || pricingSlabs.length === 0) {
@@ -35,50 +102,111 @@ exports.getHoardingCities = async (req, res) => {
     }
 };
 
+// Get filter dropdown options (only values that exist)
+// Supports dependent filtering via query: state, city
+exports.getHoardingFilterOptions = async (req, res) => {
+    try {
+        const state = normalizeStr(req.query.state);
+        const city = normalizeStr(req.query.city);
+
+        // Use a base where to scope dependent dropdowns (optional)
+        const baseParams = [];
+        let baseWhere = ' WHERE 1=1';
+        if (state) { baseWhere += ' AND state = ?'; baseParams.push(state); }
+        if (city) { baseWhere += ' AND city = ?'; baseParams.push(city); }
+
+        const [states, cities, locations, types, visibilities, sizes, facings, companies] = await Promise.all([
+            getDistinctValues('state', ' WHERE 1=1', []),
+            getDistinctValues('city', state ? ' WHERE 1=1 AND state = ?' : ' WHERE 1=1', state ? [state] : []),
+            getDistinctValues('location', baseWhere, [...baseParams]),
+            getDistinctValues('type', baseWhere, [...baseParams]),
+            getDistinctValues('visibility', baseWhere, [...baseParams]),
+            getDistinctValues('size', baseWhere, [...baseParams]),
+            getDistinctValues('facing', baseWhere, [...baseParams]),
+            getDistinctValues('company', baseWhere, [...baseParams]),
+        ]);
+
+        res.status(200).json({
+            status: 'success',
+            data: { states, cities, locations, types, visibilities, sizes, facings, companies }
+        });
+    } catch (err) {
+        console.error('Error fetching hoarding filter options:', err);
+        res.status(500).json({ error: 'Internal server error' });
+    }
+};
+
 // Get all hoardings with pagination and search
 exports.getAllHoardings = async (req, res) => {
     try {
-        const { search, page = 1, limit = 10, startDate, endDate, city } = req.query;
+        const {
+            search,
+            page = 1,
+            limit = 10,
+            startDate,
+            endDate,
+            city,
+            state,
+            location,
+            type,
+            visibility,
+            size,
+            facing,
+            company,
+            code
+        } = req.query;
         const offset = (page - 1) * limit;
 
-        let query = 'SELECT * FROM hoardings WHERE 1=1';
-        const params = [];
-
-        if (search) {
-            query += ' AND (name LIKE ? OR code LIKE ? OR location LIKE ?)';
-            params.push(`%${search}%`, `%${search}%`, `%${search}%`);
-        }
-
-        if (city) {
-            query += ' AND city = ?';
-            params.push(city);
-        }
+        const whereParams = [];
+        const whereSql = applyHoardingsWhere(
+            {
+                search: normalizeStr(search),
+                city: normalizeStr(city),
+                state: normalizeStr(state),
+                location: normalizeStr(location),
+                type: normalizeStr(type),
+                visibility: normalizeStr(visibility),
+                size: normalizeStr(size),
+                facing: normalizeStr(facing),
+                company: normalizeStr(company),
+                code: normalizeStr(code),
+            },
+            whereParams
+        );
 
         // Date range filtering for availability
+        let availabilitySql = '';
         if (startDate && endDate) {
-            query += ` AND id NOT IN (
+            availabilitySql = ` AND id NOT IN (
                 SELECT hoardingId FROM bookings
                 WHERE (startDate <= ? AND endDate >= ?)
             )`;
-            params.push(endDate, startDate);
+            whereParams.push(endDate, startDate);
         }
 
-        query += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
-        params.push(parseInt(limit), offset);
+        let query = `SELECT * FROM hoardings${whereSql}${availabilitySql} ORDER BY created_at DESC LIMIT ? OFFSET ?`;
+        const params = [...whereParams, parseInt(limit), offset];
 
         const [hoardings] = await db.query(query, params);
 
         // Get count for pagination
-        let countQuery = 'SELECT COUNT(*) as total FROM hoardings WHERE 1=1';
         const countParams = [];
-        if (search) {
-            countQuery += ' AND (name LIKE ? OR code LIKE ? OR location LIKE ?)';
-            countParams.push(`%${search}%`, `%${search}%`, `%${search}%`);
-        }
-        if (city) {
-            countQuery += ' AND city = ?';
-            countParams.push(city);
-        }
+        const countWhereSql = applyHoardingsWhere(
+            {
+                search: normalizeStr(search),
+                city: normalizeStr(city),
+                state: normalizeStr(state),
+                location: normalizeStr(location),
+                type: normalizeStr(type),
+                visibility: normalizeStr(visibility),
+                size: normalizeStr(size),
+                facing: normalizeStr(facing),
+                company: normalizeStr(company),
+                code: normalizeStr(code),
+            },
+            countParams
+        );
+        let countQuery = `SELECT COUNT(*) as total FROM hoardings${countWhereSql}`;
         if (startDate && endDate) {
             countQuery += ` AND id NOT IN (
                 SELECT hoardingId FROM bookings

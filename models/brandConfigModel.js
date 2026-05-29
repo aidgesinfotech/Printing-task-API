@@ -2,13 +2,14 @@ const db = require('../config/db');
 
 const BrandConfig = {
     create: async (data) => {
-        const sql = 'INSERT INTO brand_config (brandId, logo, whiteLogo, blackLogo, primaryColor, twitterURL, youtubeURL, instagramURL, facebookURL, mobile, email, domain, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())';
+        const sql = 'INSERT INTO brand_config (brandId, logo, whiteLogo, blackLogo, favicon, primaryColor, twitterURL, youtubeURL, instagramURL, facebookURL, mobile, email, domain, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())';
         try {
             const [results] = await db.execute(sql, [
                 data.brandId,
                 data.logo || '',
                 data.whiteLogo || '',
                 data.blackLogo || '',
+                data.favicon || '',
                 data.primaryColor || '',
                 data.twitterURL || '',
                 data.youtubeURL || '',
@@ -67,6 +68,10 @@ const BrandConfig = {
         if (data.blackLogo !== undefined) {
             fields.push('blackLogo = ?');
             params.push(data.blackLogo);
+        }
+        if (data.favicon !== undefined) {
+            fields.push('favicon = ?');
+            params.push(data.favicon);
         }
         if (data.primaryColor !== undefined) {
             fields.push('primaryColor = ?');
@@ -208,6 +213,10 @@ const BrandConfig = {
         if (data.blackLogo !== undefined) {
             fields.push('blackLogo = ?');
             params.push(data.blackLogo);
+        }
+        if (data.favicon !== undefined) {
+            fields.push('favicon = ?');
+            params.push(data.favicon);
         }
         if (data.primaryColor !== undefined) {
             fields.push('primaryColor = ?');

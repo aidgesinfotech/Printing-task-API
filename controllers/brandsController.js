@@ -10,6 +10,7 @@ function mapPublicBrandPayload(brand, configRow) {
         brandName: brand.brandName || configRow.company_name || '',
         whiteLogo: configRow.whiteLogo || brand.whiteLogo || '',
         blackLogo: configRow.blackLogo || brand.blackLogo || '',
+        favicon: configRow.favicon || '',
         logo: configRow.logo || configRow.whiteLogo || configRow.blackLogo || brand.blackLogo || brand.whiteLogo || '',
         primaryColor: configRow.primaryColor || brand.primaryColor || '',
         mobile: configRow.mobile || brand.mobile || '',
