@@ -10,7 +10,9 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node scripts/start-env.js .env --nodemon",
     "restart": "node scripts/start-env.js .env",
-    "start:prod": "node scripts/start-env.js .env.prod"
+    "start:prod": "node scripts/start-env.js .env.prod",
+    "vercel-build": "echo \"Vercel build: dependencies only\"",
+    "vercel:dev": "vercel dev"
   },
   "author": "",
   "license": "ISC",
