@@ -1,12 +1,13 @@
 const BrandConfig = require('../models/brandConfigModel');
+const { getCompanyId } = require('../utils/companyContext');
 
 exports.getBrandConfigByAuth = async (req, res) => {
     try {
-        const brandId = req.userDetails.brandId;
-        if (!brandId) {
-            return res.status(400).json({ error: 'Brand ID not found in user details' });
+        const companyId = await getCompanyId();
+        let results = await BrandConfig.getByBrand(companyId);
+        if (!results?.data) {
+            results = await BrandConfig.getDefault();
         }
-        const results = await BrandConfig.getByBrand(brandId);
         res.status(200).json(results);
     } catch (err) {
         console.error('Error fetching Brand Config:', err);
@@ -16,14 +17,13 @@ exports.getBrandConfigByAuth = async (req, res) => {
 
 exports.updateBrandConfigByAuth = async (req, res) => {
     try {
-        const brandId = req.userDetails.brandId;
-        if (!brandId) {
-            return res.status(400).json({ error: 'Brand ID not found in user details' });
+        const companyId = await getCompanyId();
+        let brandConfig = await BrandConfig.getByBrand(companyId);
+        if (!brandConfig?.data) {
+            brandConfig = await BrandConfig.getDefault();
         }
-
-        const brandConfig = await BrandConfig.getByBrand(brandId);
-        if (!brandConfig || !brandConfig.data) {
-            return res.status(404).json({ error: 'Brand config not found' });
+        if (!brandConfig?.data) {
+            return res.status(404).json({ error: 'Site configuration not found' });
         }
 
         const configId = brandConfig.data.id;

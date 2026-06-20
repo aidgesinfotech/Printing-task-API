@@ -291,6 +291,17 @@ exports.createOrder = async (req, res) => {
       });
     }
 
+    if (designId) {
+      await poolConnection.execute(
+        `UPDATE design_studio_designs
+         SET is_booked = 1,
+             booked_at = COALESCE(booked_at, NOW()),
+             booked_order_id = COALESCE(booked_order_id, ?)
+         WHERE id = ? AND customerId = ?`,
+        [orderId, designId, customerId]
+      );
+    }
+
     await poolConnection.commit();
     transactionStarted = false;
 

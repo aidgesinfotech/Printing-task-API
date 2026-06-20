@@ -3,7 +3,11 @@ const Pagecategorys = require('../models/pagescategoryModel');
 exports.createPagecategory = async (req, res) => {
   try {
     const result = await Pagecategorys.create(req.body,req.userDetails);
-    res.status(201).json({ message: 'Pagecategory created', id: result.insertId });
+    res.status(201).json({
+      status: 'success',
+      message: 'Pagecategory created',
+      id: result.data?.insertId
+    });
   } catch (err) {
     console.error('Error creating Pagecategory:', err);
     res.status(500).json({ error: 'Internal server error' });

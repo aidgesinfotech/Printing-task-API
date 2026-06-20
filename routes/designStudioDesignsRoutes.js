@@ -1,23 +1,13 @@
 const express = require('express');
 const router = express.Router();
 const controller = require('../controllers/designStudioDesignsController');
+const { auth } = require('../middlewares/auth');
 
-// Get all designs (list with pagination)
-router.get('/', controller.getDesigns);
-
-// Create design
-router.post('/', controller.createDesign);
-
-// Update design
-router.put('/:id', controller.updateDesign);
-
-// Get uploads
-router.get('/uploads', controller.getUploads);
-
-// Get design
-router.get('/:id', controller.getDesign);
-
-// Delete design
-router.delete('/:id', controller.deleteDesign);
+router.get('/', auth, controller.getDesigns);
+router.post('/', auth, controller.createDesign);
+router.put('/:id', auth, controller.updateDesign);
+router.get('/uploads', auth, controller.getUploads);
+router.get('/:id', auth, controller.getDesign);
+router.delete('/:id', auth, controller.deleteDesign);
 
 module.exports = router;

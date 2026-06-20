@@ -6,10 +6,11 @@ const db = require('../config/db');
 exports.createCustomer = async (req, res) => {
     try {
         const { name, email, password, mobile, address, city, state, zipCode, country, isActive } = req.body;
-        const brandId = req.userDetails.brandId;
+        const { getCompanyId } = require('../utils/companyContext');
+        const brandId = await getCompanyId();
 
-        if (!name || !email || !brandId) {
-            return res.status(400).json({ error: 'Name, email, and brandId are required' });
+        if (!name || !email) {
+            return res.status(400).json({ error: 'Name and email are required' });
         }
 
         const hashedPassword = password ? await bcrypt.hash(password, 10) : null;
@@ -68,13 +69,7 @@ exports.getAllCustomers = async (req, res) => {
 exports.getAllCustomersByPage = async (req, res) => {
     try {
         const { limit = 10, page = 1, searchtxt = '', account_type = '' } = req.query;
-        const brandId = req.userDetails.brandId;
-
-        if (!brandId) {
-            return res.status(400).json({ error: 'Brand ID not found in user details' });
-        }
-
-        const results = await Customers.getAllByPage(Number(limit), Number(page), searchtxt, brandId, account_type);
+        const results = await Customers.getAllByPage(Number(limit), Number(page), searchtxt, account_type);
 
         res.status(200).json({
             status: 'success',
@@ -339,7 +334,7 @@ exports.customerLogin = async (req, res) => {
 
 exports.customerRegister = async (req, res) => {
     try {
-        const { firstName, lastName, email, password, mobile, address, city, state, zipCode, country, brandCode } = req.body;
+        const { firstName, lastName, email, password, mobile, address, city, state, zipCode, country } = req.body;
 
         if (!firstName || !lastName || !email || !password) {
             return res.status(400).json({ error: 'All fields are required' });
@@ -362,18 +357,8 @@ exports.customerRegister = async (req, res) => {
 
         const name = `${firstName} ${lastName}`;
 
-        let brandId = null;
-        if (brandCode) {
-            const Brands = require('../models/brandsModel');
-            const brand = await Brands.getByCode(brandCode);
-            if (brand && brand.id) {
-                brandId = brand.id;
-            } else {
-                return res.status(400).json({ error: 'Invalid brandCode' });
-            }
-        } else {
-            return res.status(400).json({ error: 'brandCode is required' });
-        }
+        const { getCompanyId } = require('../utils/companyContext');
+        const brandId = await getCompanyId();
 
         const newCustomer = {
             name,

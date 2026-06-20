@@ -3,7 +3,7 @@ const db = require('../config/db');
 // Get all product categories with pagination and search
 exports.getAllCategories = async (req, res) => {
     try {
-        const { search, page = 1, limit = 1000, isActive } = req.query;
+        const { search, page = 1, limit = 1000, isActive, mediaType } = req.query;
         const offset = (page - 1) * limit;
 
         let query = 'SELECT * FROM product_categories WHERE 1=1';
@@ -19,6 +19,11 @@ exports.getAllCategories = async (req, res) => {
             params.push(parseInt(isActive));
         }
 
+        if (mediaType && ['image', 'video', 'audio'].includes(String(mediaType))) {
+            query += ' AND media_type = ?';
+            params.push(String(mediaType));
+        }
+
         query += ' ORDER BY sortOrder ASC, created_at DESC LIMIT ? OFFSET ?';
         params.push(parseInt(limit), offset);
 
@@ -28,6 +33,7 @@ exports.getAllCategories = async (req, res) => {
         const formattedCategories = categories.map(cat => ({
             id: cat.id,
             name: cat.name,
+            mediaType: cat.media_type || 'image',
             image: cat.image,
             heightPx: cat.height_px,
             widthPx: cat.width_px,
@@ -54,6 +60,10 @@ exports.getAllCategories = async (req, res) => {
         if (isActive !== undefined) {
             countQuery += ' AND isActive = ?';
             countParams.push(parseInt(isActive));
+        }
+        if (mediaType && ['image', 'video', 'audio'].includes(String(mediaType))) {
+            countQuery += ' AND media_type = ?';
+            countParams.push(String(mediaType));
         }
         const [count] = await db.query(countQuery, countParams);
 
@@ -87,6 +97,7 @@ exports.getCategoryById = async (req, res) => {
         const formattedCategory = {
             id: category[0].id,
             name: category[0].name,
+            mediaType: category[0].media_type || 'image',
             image: category[0].image,
             heightPx: category[0].height_px,
             widthPx: category[0].width_px,
@@ -129,7 +140,8 @@ exports.createCategory = async (req, res) => {
             isActive = 1,
             sortOrder = 0,
             minPages = 1,
-            maxPages = 1
+            maxPages = 1,
+            mediaType = 'image'
         } = req.body;
 
         if (!name) {
@@ -144,9 +156,11 @@ exports.createCategory = async (req, res) => {
             return res.status(400).json({ error: 'Height must be between 100 and 5000 pixels' });
         }
 
+        const media = ['image', 'video', 'audio'].includes(String(mediaType)) ? String(mediaType) : 'image';
+
         const [result] = await db.query(
-            'INSERT INTO product_categories (name, image, height_px, width_px, bleed_px, safe_margin_px, dpi_required, color_mode, max_layers, isActive, sortOrder, min_pages, max_pages) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [name, image, heightPx, widthPx, bleedPx, safeMarginPx, dpiRequired, colorMode, maxLayers, isActive, sortOrder, minPages, maxPages]
+            'INSERT INTO product_categories (name, media_type, image, height_px, width_px, bleed_px, safe_margin_px, dpi_required, color_mode, max_layers, isActive, sortOrder, min_pages, max_pages) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [name, media, image, heightPx, widthPx, bleedPx, safeMarginPx, dpiRequired, colorMode, maxLayers, isActive, sortOrder, minPages, maxPages]
         );
 
         res.status(201).json({
@@ -155,6 +169,7 @@ exports.createCategory = async (req, res) => {
             data: {
                 id: result.insertId,
                 name,
+                mediaType: media,
                 image,
                 heightPx,
                 widthPx,
@@ -188,7 +203,8 @@ exports.updateCategory = async (req, res) => {
             colorMode,
             maxLayers,
             isActive,
-            sortOrder
+            sortOrder,
+            mediaType
         } = req.body;
 
         const updates = [];
@@ -197,6 +213,10 @@ exports.updateCategory = async (req, res) => {
         if (name !== undefined) {
             updates.push('name = ?');
             params.push(name);
+        }
+        if (mediaType !== undefined && ['image', 'video', 'audio'].includes(String(mediaType))) {
+            updates.push('media_type = ?');
+            params.push(String(mediaType));
         }
         if (image !== undefined) {
             updates.push('image = ?');

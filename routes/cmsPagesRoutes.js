@@ -3,7 +3,6 @@ const router = express.Router();
 const Pages = require('../models/pagesModel');
 const PageCategories = require('../models/pageCategoriesModel');
 const { auth } = require('../middlewares/auth');
-const { superAdminOnly } = require('../middlewares/superAdminOnly');
 
 exports.getAllPages = async (req, res) => {
   try {
@@ -87,10 +86,10 @@ exports.deletePage = async (req, res) => {
   }
 };
 
-router.get('/', auth, superAdminOnly, exports.getAllPages);
-router.get('/:id', auth, superAdminOnly, exports.getPageById);
-router.post('/', auth, superAdminOnly, exports.createPage);
-router.put('/:id', auth, superAdminOnly, exports.updatePage);
-router.delete('/:id', auth, superAdminOnly, exports.deletePage);
+router.get('/', auth, exports.getAllPages);
+router.get('/:id', auth, exports.getPageById);
+router.post('/', auth, exports.createPage);
+router.put('/:id', auth, exports.updatePage);
+router.delete('/:id', auth, exports.deletePage);
 
 module.exports = router;

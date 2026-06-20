@@ -51,13 +51,13 @@ const Vendors = {
         }
     },
 
-    getAllByPage: async (limit, pageNo, searchtxt, brandId) => {
+    getAllByPage: async (limit, pageNo, searchtxt) => {
         await ensureVendorSchema();
         try {
             const offset = (pageNo - 1) * limit;
 
-            let query = 'SELECT * FROM vendors WHERE brandId = ?';
-            let queryParams = [brandId];
+            let query = 'SELECT * FROM vendors WHERE 1=1';
+            let queryParams = [];
 
             if (searchtxt) {
                 const columns = ['name', 'email', 'mobile', 'companyName', 'city', 'state'];
@@ -71,8 +71,8 @@ const Vendors = {
 
             const [results] = await db.execute(query, queryParams);
 
-            let countQuery = 'SELECT COUNT(*) AS totalCount FROM vendors WHERE brandId = ?';
-            let countParams = [brandId];
+            let countQuery = 'SELECT COUNT(*) AS totalCount FROM vendors WHERE 1=1';
+            let countParams = [];
 
             if (searchtxt) {
                 const columns = ['name', 'email', 'mobile', 'companyName', 'city', 'state'];

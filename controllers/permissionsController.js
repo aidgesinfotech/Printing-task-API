@@ -1,13 +1,21 @@
 const Permissions = require('../models/permissionsModel');
 const db = require('../config/db');
+const { SuperAdminRoleLockedError } = require('../utils/superAdminRole');
+
+function handlePermissionError(err, res) {
+  if (err instanceof SuperAdminRoleLockedError || err.name === 'SuperAdminRoleLockedError') {
+    return res.status(403).json({ error: err.message });
+  }
+  console.error('Permission error:', err);
+  return res.status(500).json({ error: 'Internal server error' });
+}
 
 exports.createPermission = async (req, res) => {
     try {
         const result = await Permissions.create(req.body);
         res.status(201).json({ message: 'Permission created', id: result.insertId });
     } catch (err) {
-        console.error('Error creating Permission:', err);
-        res.status(500).json({ error: 'Internal server error' });
+        handlePermissionError(err, res);
     }
 };
 
@@ -40,8 +48,7 @@ exports.updatePermission = async (req, res) => {
         await Permissions.update(id, req.body);
         res.status(200).json({ message: 'Permission updated' });
     } catch (err) {
-        console.error('Error updating Permission:', err);
-        res.status(500).json({ error: 'Internal server error' });
+        handlePermissionError(err, res);
     }
 };
 
@@ -51,8 +58,7 @@ exports.deletePermission = async (req, res) => {
         await Permissions.delete(id);
         res.status(200).json({ message: 'Permission deleted' });
     } catch (err) {
-        console.error('Error deleting Permission:', err);
-        res.status(500).json({ error: 'Internal server error' });
+        handlePermissionError(err, res);
     }
 };
 
@@ -68,8 +74,7 @@ exports.updatePermissionByRole = async (req, res) => {
       const result = await Permissions.updateByRole(roleId, data);
       res.status(200).json(result);
     } catch (err) {
-      console.error('Error updating or inserting permissions by role:', err);
-      res.status(500).json({ error: 'Internal server error' });
+      handlePermissionError(err, res);
     }
   };
   

@@ -1,7 +1,9 @@
 /**
  * Frees PORT from .env before starting API (Windows-friendly).
  */
-require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+require('dotenv').config({
+    path: process.env.DOTENV_CONFIG_PATH || require('path').join(__dirname, '..', '.env')
+});
 const { execSync } = require('child_process');
 
 const port = String(process.env.PORT || 3000);

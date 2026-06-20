@@ -62,7 +62,6 @@ module.exports.auth = async (req, res, next) => {
             brandId: brandId
         };
 
-        console.log('Auth middleware - req.userDetails:', req.userDetails);
         next();
     } catch (e) {
         console.log('Auth error:', e);

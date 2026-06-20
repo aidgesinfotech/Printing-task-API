@@ -23,7 +23,15 @@ const Users = {
 
     getAll: async () => {
         try {
-            const [results] = await db.execute(`SELECT users.*, roles.roleName FROM users LEFT JOIN roles ON users.roleId = roles.id ORDER BY created_at DESC`);
+            const [roleCols] = await db.execute('SHOW COLUMNS FROM roles');
+            const roleFields = roleCols.map((c) => c.Field);
+            const roleLabel = roleFields.includes('name')
+              ? (roleFields.includes('roleName') ? 'COALESCE(roles.name, roles.roleName)' : 'roles.name')
+              : 'roles.roleName';
+            const [results] = await db.execute(
+                `SELECT users.*, ${roleLabel} AS roleName
+                 FROM users LEFT JOIN roles ON users.roleId = roles.id ORDER BY users.created_at DESC`
+            );
 
             const modifiedResults = results.map(user => ({
                 ...user,
@@ -46,48 +54,52 @@ const Users = {
     getAllByPage: async (limit, pageNo, searchtxt) => {
         try {
             const offset = (pageNo - 1) * limit;
-    
-            // Base query with LEFT JOIN on the roles table
+            const [roleCols] = await db.execute('SHOW COLUMNS FROM roles');
+            const roleFields = roleCols.map((c) => c.Field);
+            const roleLabel = roleFields.includes('name')
+              ? (roleFields.includes('roleName') ? 'COALESCE(roles.name, roles.roleName)' : 'roles.name')
+              : 'roles.roleName';
+
+            const roleIsSystemCol = roleFields.includes('isSystem')
+                ? 'COALESCE(roles.isSystem, 0) AS roleIsSystem'
+                : '0 AS roleIsSystem';
+
             let query = `
-                SELECT 
-                    users.*, 
-                    roles.roleName 
-                FROM 
-                    users
-                LEFT JOIN 
-                    roles ON users.roleId = roles.id
+                SELECT users.*, ${roleLabel} AS roleName, ${roleIsSystemCol}
+                FROM users
+                LEFT JOIN roles ON users.roleId = roles.id
             `;
             let queryParams = [];
-    
-            // Apply search filter if search text is provided
+            let countQuery = 'SELECT COUNT(*) AS totalCount FROM users';
+            let countParams = [];
+
             if (searchtxt) {
-                const columns = ['users.name', 'users.password', 'users.mobile', 'users.email'];  // Specify table for columns
-                const searchConditions = columns.map(col => `${col} LIKE ?`).join(' OR ');
+                const columns = ['users.name', 'users.mobile', 'users.email'];
+                const searchConditions = columns.map((col) => `${col} LIKE ?`).join(' OR ');
                 query += ` WHERE ${searchConditions}`;
                 queryParams = columns.map(() => `%${searchtxt}%`);
+                countQuery += ` WHERE ${searchConditions}`;
+                countParams = [...queryParams];
             }
-    
-            // Apply ordering and pagination
+
             query += ' ORDER BY users.created_at DESC LIMIT ? OFFSET ?';
             queryParams.push(limit, offset);
-    
-            // Execute the query to get paginated results with the roleName from the roles table
+
             const [results] = await db.execute(query, queryParams);
-    
-            // Get the total count of users (without filtering for pagination purposes)
-            const [totalCountResults] = await db.execute('SELECT COUNT(*) AS totalCount FROM users');
+            const [totalCountResults] = await db.execute(countQuery, countParams);
             const totalCount = totalCountResults[0].totalCount;
-    
-            // Modify results to include roleName (this is already handled by the JOIN, but we can add it explicitly if needed)
+            const superAdminUserCount = await Users.countSuperAdminUsers();
+
             const modifiedResults = results.map(user => ({
                 ...user,
-                roleName: user.roleName  // Adding the roleName from the join (though it already exists)
+                roleName: user.roleName
             }));
-    
+
             return {
                 status: 'success',
                 data: modifiedResults,
-                totalCount: totalCount
+                totalCount: totalCount,
+                superAdminUserCount
             };
         } catch (err) {
             throw err;
@@ -198,8 +210,34 @@ const Users = {
         }
     },
 
+    countSuperAdminUsers: async () => {
+        const { getSuperAdminRole } = require('../utils/superAdminRole');
+        const role = await getSuperAdminRole();
+        if (!role) return 0;
+        const [rows] = await db.execute('SELECT COUNT(*) AS c FROM users WHERE roleId = ?', [role.id]);
+        return rows[0]?.c ?? 0;
+    },
+
+    assertUserDeletable: async (id) => {
+        const { isSuperAdminRoleId } = require('../utils/superAdminRole');
+        const [rows] = await db.execute('SELECT id, roleId FROM users WHERE id = ? LIMIT 1', [id]);
+        if (!rows.length) {
+            const err = new Error('User not found');
+            err.statusCode = 404;
+            throw err;
+        }
+        if (!(await isSuperAdminRoleId(rows[0].roleId))) return;
+        const count = await Users.countSuperAdminUsers();
+        if (count <= 1) {
+            const err = new Error('Cannot delete the only SUPER ADMIN user');
+            err.statusCode = 403;
+            throw err;
+        }
+    },
+
     delete: async (id, userDetails) => {
         try {
+            await Users.assertUserDeletable(id);
             const [results] = await db.execute('DELETE FROM users WHERE id = ?', [id]);
             return results;
         } catch (err) {
@@ -225,16 +263,20 @@ const Users = {
         // If no permissions, no pages
         if (!permissions || permissions.length === 0) return [];
 
-        // Our permissions table uses `pageid` (and `action` as bitmask),
-        // not `pageId` / canView / canAdd / canEdit / canDelete.
         const pageIds = permissions
-            .map(permission => permission.pageid ?? permission.pageId)
-            .filter(id => id !== undefined && id !== null);
+            .filter((permission) => {
+                if (permission.action != null && permission.action !== undefined) {
+                    return (Number(permission.action) & 1) === 1;
+                }
+                return permission.canView === 1 || permission.canView === true;
+            })
+            .map((permission) => permission.pageid ?? permission.pageId)
+            .filter((id) => id !== undefined && id !== null);
 
         if (pageIds.length === 0) return [];
 
         const placeholders = pageIds.map(() => '?').join(', ');
-        const sql = `SELECT * FROM pages WHERE pageId IN (${placeholders})`;
+        const sql = `SELECT * FROM pages WHERE pageId IN (${placeholders}) AND (isActive IS NULL OR isActive = 1)`;
 
         try {
             const [results] = await db.execute(sql, pageIds);
@@ -244,8 +286,17 @@ const Users = {
                 const permission = permissions.find(
                     p => (p.pageid ?? p.pageId) == page.pageId
                 );
-                if (permission && permission.action !== undefined) {
-                    page.action = permission.action;
+                if (permission) {
+                    if (permission.action !== undefined && permission.action !== null) {
+                        page.action = permission.action;
+                    } else {
+                        let action = 0;
+                        if (permission.canView) action |= 1;
+                        if (permission.canAdd) action |= 2;
+                        if (permission.canEdit) action |= 4;
+                        if (permission.canDelete) action |= 8;
+                        page.action = action;
+                    }
                 }
             });
 

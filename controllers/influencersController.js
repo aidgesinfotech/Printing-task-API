@@ -9,23 +9,94 @@ const {
 const { validateCouponInTransaction, recordCouponUse } = require('../services/couponService');
 
 // ── INFLUENCERS CRUD ───────────────────────────────────
+function buildInfluencersWhere(query) {
+  let q = ' WHERE isActive = 1';
+  const p = [];
+  const { search, platform, city, category, influencer_type } = query;
+  if (search) {
+    q += ' AND (name LIKE ? OR username LIKE ? OR category LIKE ? OR city LIKE ?)';
+    p.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+  }
+  if (platform) {
+    q += ' AND platform = ?';
+    p.push(platform);
+  }
+  if (city) {
+    q += ' AND city = ?';
+    p.push(city);
+  }
+  if (category) {
+    q += ' AND category = ?';
+    p.push(category);
+  }
+  if (influencer_type) {
+    q += ' AND influencer_type = ?';
+    p.push(influencer_type);
+  }
+  return { q, p };
+}
+
+exports.getFilterOptions = async (req, res) => {
+  try {
+    const [rows] = await db.query(
+      'SELECT city, category, platform, influencer_type FROM influencers WHERE isActive = 1'
+    );
+    const cities = new Set();
+    const categories = new Set();
+    const platforms = new Set();
+    const types = new Set();
+    rows.forEach((r) => {
+      if (r.city) cities.add(r.city);
+      if (r.category) categories.add(r.category);
+      if (r.platform) platforms.add(r.platform);
+      if (r.influencer_type) types.add(r.influencer_type);
+    });
+    res.json({
+      status: 'success',
+      data: {
+        cities: Array.from(cities).sort(),
+        categories: Array.from(categories).sort(),
+        platforms: Array.from(platforms).sort(),
+        types: Array.from(types).sort()
+      }
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+};
+
 exports.getAll = async (req, res) => {
   try {
-    const { search, platform, city, influencer_type, page = 1, limit = 20 } = req.query;
-    const offset = (page - 1) * limit;
-    let q = 'SELECT * FROM influencers WHERE isActive=1';
-    const p = [];
-    if (search) { q += ' AND (name LIKE ? OR username LIKE ? OR category LIKE ?)'; p.push(`%${search}%`, `%${search}%`, `%${search}%`); }
-    if (platform) { q += ' AND platform=?'; p.push(platform); }
-    if (city) { q += ' AND city=?'; p.push(city); }
-    if (influencer_type) { q += ' AND influencer_type=?'; p.push(influencer_type); }
-    q += ' ORDER BY followers DESC LIMIT ? OFFSET ?';
-    p.push(parseInt(limit), offset);
-    const [rows] = await db.query(q, p);
-    rows.forEach(r => { if (r.benefits) try { r.benefits = JSON.parse(r.benefits); } catch { r.benefits = []; } });
-    const [[{ total }]] = await db.query('SELECT COUNT(*) as total FROM influencers WHERE isActive=1');
-    res.json({ status: 'success', data: rows, pagination: { page: parseInt(page), limit: parseInt(limit), total, totalPages: Math.ceil(total / limit) } });
-  } catch(e) { res.status(500).json({ error: e.message }); }
+    const { page = 1, limit = 20 } = req.query;
+    const offset = (parseInt(page, 10) - 1) * parseInt(limit, 10);
+    const { q: whereClause, p: whereParams } = buildInfluencersWhere(req.query);
+
+    const [rows] = await db.query(
+      `SELECT * FROM influencers${whereClause} ORDER BY followers DESC LIMIT ? OFFSET ?`,
+      [...whereParams, parseInt(limit, 10), offset]
+    );
+    rows.forEach((r) => {
+      if (r.benefits) try { r.benefits = JSON.parse(r.benefits); } catch { r.benefits = []; }
+    });
+
+    const [[{ total }]] = await db.query(
+      `SELECT COUNT(*) as total FROM influencers${whereClause}`,
+      whereParams
+    );
+
+    res.json({
+      status: 'success',
+      data: rows,
+      pagination: {
+        page: parseInt(page, 10),
+        limit: parseInt(limit, 10),
+        total,
+        totalPages: Math.ceil(total / parseInt(limit, 10)) || 0
+      }
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 };
 
 exports.getAllAdmin = async (req, res) => {

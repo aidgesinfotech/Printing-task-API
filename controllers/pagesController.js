@@ -1,9 +1,15 @@
 const Pages = require('../models/pagesModel');
+const { getSuperAdminRole, syncSuperAdminPermissionForPage } = require('../utils/superAdminRole');
 
 exports.createPage = async (req, res) => {
   try {
-    const result = await Pages.create(req.body,req.userDetails);
-    res.status(201).json({ message: 'Page created', id: result.insertId });
+    const result = await Pages.create(req.body, req.userDetails);
+    const pageId = result.data?.insertId;
+    const superRole = await getSuperAdminRole();
+    if (superRole && pageId) {
+      await syncSuperAdminPermissionForPage(superRole.id, pageId);
+    }
+    res.status(201).json({ message: 'Page created', id: pageId });
   } catch (err) {
     console.error('Error creating Page:', err);
     res.status(500).json({ error: 'Internal server error' });

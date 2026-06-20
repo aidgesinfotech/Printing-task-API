@@ -9,22 +9,108 @@ const {
 const { validateCouponInTransaction, recordCouponUse } = require('../services/couponService');
 
 // ── RADIO ADS CRUD ─────────────────────────────────────
+function buildRadioAdsWhere(query, baseActive = true) {
+  let q = baseActive ? ' WHERE isActive = 1' : ' WHERE 1=1';
+  const p = [];
+  const { search, city, state, language, station, stations } = query;
+
+  if (search) {
+    q += ' AND (name LIKE ? OR station_name LIKE ? OR city LIKE ?)';
+    p.push(`%${search}%`, `%${search}%`, `%${search}%`);
+  }
+  if (city) {
+    q += ' AND city = ?';
+    p.push(city);
+  }
+  if (state) {
+    q += ' AND state = ?';
+    p.push(state);
+  }
+  if (language) {
+    q += ' AND language = ?';
+    p.push(language);
+  }
+  if (station) {
+    q += ' AND station_name = ?';
+    p.push(station);
+  }
+  if (stations) {
+    const list = String(stations)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (list.length) {
+      q += ` AND station_name IN (${list.map(() => '?').join(',')})`;
+      p.push(...list);
+    }
+  }
+  return { q, p };
+}
+
+exports.getFilterOptions = async (req, res) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT city, station_name, language FROM radio_ads WHERE isActive = 1`
+    );
+    const cities = new Set();
+    const stations = new Set();
+    const languages = new Set();
+    rows.forEach((r) => {
+      if (r.city) cities.add(r.city);
+      if (r.station_name) stations.add(r.station_name);
+      if (r.language) languages.add(r.language);
+    });
+    res.json({
+      status: 'success',
+      data: {
+        cities: Array.from(cities).sort(),
+        stations: Array.from(stations).sort(),
+        languages: Array.from(languages).sort()
+      }
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+};
+
 exports.getAll = async (req, res) => {
   try {
-    const { search, city, state, page = 1, limit = 20 } = req.query;
-    const offset = (page - 1) * limit;
-    let q = 'SELECT * FROM radio_ads WHERE isActive = 1';
-    const p = [];
-    if (search) { q += ' AND (name LIKE ? OR station_name LIKE ? OR city LIKE ?)'; p.push(`%${search}%`, `%${search}%`, `%${search}%`); }
-    if (city) { q += ' AND city = ?'; p.push(city); }
-    if (state) { q += ' AND state = ?'; p.push(state); }
-    q += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
-    p.push(parseInt(limit), offset);
-    const [rows] = await db.query(q, p);
-    rows.forEach(r => { if (r.benefits) try { r.benefits = JSON.parse(r.benefits); } catch { r.benefits = []; } });
-    const [[{ total }]] = await db.query('SELECT COUNT(*) as total FROM radio_ads WHERE isActive=1');
-    res.json({ status: 'success', data: rows, pagination: { page: parseInt(page), limit: parseInt(limit), total, totalPages: Math.ceil(total / limit) } });
-  } catch(e) { res.status(500).json({ error: e.message }); }
+    const { page = 1, limit = 20 } = req.query;
+    const offset = (parseInt(page, 10) - 1) * parseInt(limit, 10);
+    const { q: whereClause, p: whereParams } = buildRadioAdsWhere(req.query, true);
+
+    const [rows] = await db.query(
+      `SELECT * FROM radio_ads${whereClause} ORDER BY reach DESC, listeners_per_day DESC, created_at DESC LIMIT ? OFFSET ?`,
+      [...whereParams, parseInt(limit, 10), offset]
+    );
+    rows.forEach((r) => {
+      if (r.benefits) {
+        try {
+          r.benefits = JSON.parse(r.benefits);
+        } catch {
+          r.benefits = [];
+        }
+      }
+    });
+
+    const [[{ total }]] = await db.query(
+      `SELECT COUNT(*) as total FROM radio_ads${whereClause}`,
+      whereParams
+    );
+
+    res.json({
+      status: 'success',
+      data: rows,
+      pagination: {
+        page: parseInt(page, 10),
+        limit: parseInt(limit, 10),
+        total,
+        totalPages: Math.ceil(total / parseInt(limit, 10)) || 0
+      }
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 };
 
 exports.getAllAdmin = async (req, res) => {
@@ -55,11 +141,11 @@ exports.getById = async (req, res) => {
 
 exports.create = async (req, res) => {
   try {
-    const { thumbnail, name, description, code, station_name, city, state, frequency, language, ad_type, duration_seconds, price_per_second, min_billing, prime_time_rate, normal_time_rate, reach, listeners_per_day, benefits } = req.body;
+    const { thumbnail, name, description, code, station_name, city, state, frequency, language, ad_type, duration_seconds, price_per_second, min_billing, prime_time_rate, normal_time_rate, reach, listeners_per_day, city_rank, benefits } = req.body;
     if (!name || !code || !station_name) return res.status(400).json({ error: 'name, code, station_name required' });
     const [r] = await db.query(
-      `INSERT INTO radio_ads (thumbnail,name,description,code,station_name,city,state,frequency,language,ad_type,duration_seconds,price_per_second,min_billing,prime_time_rate,normal_time_rate,reach,listeners_per_day,benefits) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [thumbnail||null, name, description||null, code, station_name, city||null, state||null, frequency||null, language||null, ad_type||'Spot Ad', duration_seconds||30, price_per_second||0, min_billing||0, prime_time_rate||0, normal_time_rate||0, reach||0, listeners_per_day||0, benefits ? JSON.stringify(benefits) : null]
+      `INSERT INTO radio_ads (thumbnail,name,description,code,station_name,city,state,frequency,language,ad_type,duration_seconds,price_per_second,min_billing,prime_time_rate,normal_time_rate,reach,listeners_per_day,city_rank,benefits) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [thumbnail||null, name, description||null, code, station_name, city||null, state||null, frequency||null, language||null, ad_type||'Spot Ad', duration_seconds||30, price_per_second||0, min_billing||0, prime_time_rate||0, normal_time_rate||0, reach||0, listeners_per_day||0, city_rank != null && city_rank !== '' ? parseInt(city_rank, 10) : null, benefits ? JSON.stringify(benefits) : null]
     );
     res.status(201).json({ status: 'success', data: { id: r.insertId } });
   } catch(e) { res.status(500).json({ error: e.message }); }
@@ -67,7 +153,7 @@ exports.create = async (req, res) => {
 
 exports.update = async (req, res) => {
   try {
-    const fields = ['thumbnail','name','description','code','station_name','city','state','frequency','language','ad_type','duration_seconds','price_per_second','min_billing','prime_time_rate','normal_time_rate','reach','listeners_per_day','isActive'];
+    const fields = ['thumbnail','name','description','code','station_name','city','state','frequency','language','ad_type','duration_seconds','price_per_second','min_billing','prime_time_rate','normal_time_rate','reach','listeners_per_day','city_rank','isActive'];
     const sets = [], vals = [];
     fields.forEach(f => { if (req.body[f] !== undefined) { sets.push(`${f}=?`); vals.push(req.body[f]); } });
     if (req.body.benefits !== undefined) { sets.push('benefits=?'); vals.push(JSON.stringify(req.body.benefits)); }

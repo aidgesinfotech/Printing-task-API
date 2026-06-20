@@ -4,6 +4,7 @@ const ctrl = require('../controllers/radioAdsController');
 const { auth } = require('../middlewares/auth');
 
 // Public
+router.get('/filters', ctrl.getFilterOptions);
 router.get('/', ctrl.getAll);
 // Specific routes BEFORE /:id wildcard
 router.post('/bookings/complete', ctrl.completePaidBooking);

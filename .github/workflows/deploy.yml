@@ -1,0 +1,62 @@
+name: Deploy API to VPS
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check deploy secrets
+        run: |
+          if [ -z "${{ secrets.VPS_HOST }}" ]; then echo "Missing secret VPS_HOST"; exit 1; fi
+          if [ -z "${{ secrets.VPS_USER }}" ]; then echo "Missing secret VPS_USER"; exit 1; fi
+          if [ -z "${{ secrets.VPS_SSH_KEY }}" ]; then echo "Missing secret VPS_SSH_KEY"; exit 1; fi
+
+      - uses: actions/checkout@v4
+
+      - name: Pack API release
+        run: |
+          tar czf "$RUNNER_TEMP/api-release.tar.gz" \
+            --exclude=node_modules \
+            --exclude=.git \
+            --exclude=.env \
+            --exclude='*.tar.gz' \
+            -C "$GITHUB_WORKSPACE" .
+          cp "$RUNNER_TEMP/api-release.tar.gz" "$GITHUB_WORKSPACE/api-release.tar.gz"
+          ls -lh "$RUNNER_TEMP/api-release.tar.gz"
+
+      - name: Upload to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          source: api-release.tar.gz
+          target: /tmp
+
+      - name: Extract and restart on VPS
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            set -e
+            APP_DIR="/var/www/printingtask/api"
+            mkdir -p "$APP_DIR"
+            tar xzf /tmp/api-release.tar.gz -C "$APP_DIR"
+            rm -f /tmp/api-release.tar.gz
+            cd "$APP_DIR"
+            npm install --omit=dev --force
+            echo "Syncing prod DB schema (initDb migrations)..."
+            SKIP_DB_INIT=false node -e "require('./config/initDb')().then(()=>console.log('Prod schema synced')).catch(e=>{console.error(e);process.exit(1)})"
+            if pm2 describe printing-api >/dev/null 2>&1; then
+              pm2 restart printing-api --update-env
+            else
+              pm2 start deploy/ecosystem.config.cjs
+            fi
+            pm2 save
+            curl -sf http://127.0.0.1:3000/health || echo "Health check pending — verify .env and MySQL"

@@ -12,10 +12,8 @@ exports.createSiteconfig = async (req, res) => {
 
 exports.createSiteconfigByAuth = async (req, res) => {
     try {
-        const brandId = req.userDetails.brandId;
-        if (!brandId) {
-            return res.status(400).json({ error: 'Brand ID not found in user details' });
-        }
+        const { getCompanyId } = require('../utils/companyContext');
+        const brandId = await getCompanyId();
         const data = { ...req.body, brandId };
         const result = await Siteconfigs.create(data);
         res.status(201).json({ message: 'Siteconfig created', id: result.insertId });
@@ -37,12 +35,7 @@ exports.getAllSiteconfigs = async (req, res) => {
 
 exports.getSiteconfigByAuth = async (req, res) => {
     try {
-        const brandId = req.userDetails?.brandId;
-        if (!brandId) {
-            const results = await Siteconfigs.getAll();
-            return res.status(200).json(results);
-        }
-        const results = await Siteconfigs.getByBrand(brandId);
+        const results = await Siteconfigs.getAll();
         res.status(200).json(results);
     } catch (err) {
         console.error('Error fetching Siteconfigs:', err);
@@ -75,18 +68,9 @@ exports.updateSiteconfig = async (req, res) => {
 exports.updateSiteconfigByAuth = async (req, res) => {
     const id = req.params.id;
     try {
-        const brandId = req.userDetails.brandId;
-        if (!brandId) {
-            return res.status(400).json({ error: 'Brand ID not found in user details' });
-        }
-
         const siteconfig = await Siteconfigs.getById(id);
         if (!siteconfig) {
             return res.status(404).json({ error: 'Siteconfig not found' });
-        }
-
-        if (siteconfig.brandId !== brandId) {
-            return res.status(403).json({ error: 'You do not have permission to update this siteconfig' });
         }
 
         const result = await Siteconfigs.update(id, req.body);
@@ -111,18 +95,9 @@ exports.deleteSiteconfig = async (req, res) => {
 exports.deleteSiteconfigByAuth = async (req, res) => {
     const id = req.params.id;
     try {
-        const brandId = req.userDetails.brandId;
-        if (!brandId) {
-            return res.status(400).json({ error: 'Brand ID not found in user details' });
-        }
-
         const siteconfig = await Siteconfigs.getById(id);
         if (!siteconfig) {
             return res.status(404).json({ error: 'Siteconfig not found' });
-        }
-
-        if (siteconfig.brandId !== brandId) {
-            return res.status(403).json({ error: 'You do not have permission to delete this siteconfig' });
         }
 
         await Siteconfigs.delete(id);

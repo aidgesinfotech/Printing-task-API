@@ -144,6 +144,45 @@ exports.deleteTemplate = async (req, res) => {
   }
 };
 
+function mapPublicTemplateRow(r) {
+  let parsed = null;
+  try {
+    parsed = JSON.parse(r.data);
+  } catch {
+    parsed = null;
+  }
+  return {
+    id: r.id,
+    title: r.title,
+    type: r.type,
+    price: r.price,
+    thumbnailUrl: r.thumbnailUrl,
+    categoryId: r.categoryId,
+    isFeatured: !!r.isFeatured,
+    created_at: r.created_at,
+    template: parsed
+  };
+}
+
+exports.getTemplatePublic = async (req, res) => {
+  try {
+    const id = parseIntSafe(req.params.id);
+    if (!id) {
+      return res.status(400).json({ status: 'error', message: 'Invalid id' });
+    }
+
+    const row = await Templates.getById(id);
+    if (!row || !row.isActive) {
+      return res.status(404).json({ status: 'error', message: 'Template not found' });
+    }
+
+    return res.json({ status: 'success', data: mapPublicTemplateRow(row) });
+  } catch (err) {
+    console.error('getTemplatePublic error:', err);
+    return res.status(500).json({ status: 'error', message: 'Internal server error' });
+  }
+};
+
 exports.getTemplate = async (req, res) => {
   try {
     const id = parseIntSafe(req.params.id);
@@ -178,25 +217,7 @@ exports.listTemplatesPublic = async (req, res) => {
     const result = await Templates.listPublic(req.query || {});
 
     // Parse template data into object for customer side convenience
-    const mapped = (result.data || []).map(r => {
-      let parsed = null;
-      try {
-        parsed = JSON.parse(r.data);
-      } catch {
-        parsed = null;
-      }
-      return {
-        id: r.id,
-        title: r.title,
-        type: r.type,
-        price: r.price,
-        thumbnailUrl: r.thumbnailUrl,
-        categoryId: r.categoryId,
-        isFeatured: !!r.isFeatured,
-        created_at: r.created_at,
-        template: parsed
-      };
-    });
+    const mapped = (result.data || []).map(mapPublicTemplateRow);
 
     return res.json({ status: 'success', data: mapped, pagination: result.pagination });
   } catch (err) {

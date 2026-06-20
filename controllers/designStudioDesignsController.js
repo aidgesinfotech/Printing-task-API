@@ -1,18 +1,69 @@
 const Designs = require('../models/designStudioDesignsModel');
 const Files = require('../models/filesModel');
+const {
+  parseIntSafe,
+  requireCustomerId,
+  assertCustomerIdMatch
+} = require('../utils/designStudioAuth');
 
-function parseIntSafe(v) {
-  const n = parseInt(v, 10);
-  return Number.isFinite(n) ? n : null;
+function parseSourceContext(raw) {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function formatDesignRow(d) {
+  let elements = [];
+  let pages = null;
+  try {
+    elements = JSON.parse(d.elementsJson || '[]');
+  } catch {
+    elements = [];
+  }
+  try {
+    pages = d.pages_json ? JSON.parse(d.pages_json) : null;
+  } catch {
+    pages = null;
+  }
+  const firstPage = Array.isArray(pages) && pages.length ? pages[0] : null;
+  const sourceContext = parseSourceContext(d.source_context_json);
+
+  return {
+    id: d.id,
+    customerId: d.customerId,
+    name: d.name,
+    categoryId: d.categoryId,
+    studioMode: d.studio_mode || 'image',
+    widthPx: d.widthPx,
+    heightPx: d.heightPx,
+    bleedPx: d.bleedPx,
+    safeMarginPx: d.safeMarginPx,
+    backgroundColor: d.backgroundColor,
+    backgroundImage: d.backgroundImage,
+    previewImage: d.backgroundImage,
+    elements: firstPage?.elements?.length ? firstPage.elements : elements,
+    pages,
+    version: d.version,
+    isBooked: !!d.is_booked,
+    bookedAt: d.booked_at,
+    bookedOrderId: d.booked_order_id,
+    sourceProductId: d.source_product_id || null,
+    sourceProductImage: d.source_product_image || null,
+    sourceContext,
+    updatedAt: d.updated_at,
+    createdAt: d.created_at
+  };
 }
 
 // Get list of designs with pagination
 exports.getDesigns = async (req, res) => {
   try {
-    const customerIdNum = parseIntSafe(req.query.customerId);
-    if (!customerIdNum || customerIdNum <= 0) {
-      return res.status(400).json({ status: 'error', message: 'Invalid or missing customerId' });
-    }
+    const customerIdNum = requireCustomerId(req, res);
+    if (!customerIdNum) return;
+    if (!assertCustomerIdMatch(req, res, customerIdNum)) return;
 
     const page = parseIntSafe(req.query.page) || 1;
     const limit = parseIntSafe(req.query.limit) || 20;
@@ -23,26 +74,11 @@ exports.getDesigns = async (req, res) => {
       page,
       limit,
       search,
-      categoryId
+      categoryId,
+      mediaType: req.query.mediaType || undefined
     });
 
-    // Format data for response
-    const formattedData = result.data.map(d => ({
-      id: d.id,
-      customerId: d.customerId,
-      name: d.name,
-      categoryId: d.categoryId,
-      widthPx: d.widthPx,
-      heightPx: d.heightPx,
-      bleedPx: d.bleedPx,
-      safeMarginPx: d.safeMarginPx,
-      backgroundColor: d.backgroundColor,
-      backgroundImage: d.backgroundImage,
-      previewImage: d.backgroundImage, // For thumbnail display
-      version: d.version,
-      updatedAt: d.updated_at,
-      createdAt: d.created_at
-    }));
+    const formattedData = result.data.map((d) => formatDesignRow(d));
 
     return res.json({
       status: 'success',
@@ -57,8 +93,11 @@ exports.getDesigns = async (req, res) => {
 
 exports.createDesign = async (req, res) => {
   try {
+    const customerIdNum = requireCustomerId(req, res);
+    if (!customerIdNum) return;
+    if (!assertCustomerIdMatch(req, res, customerIdNum)) return;
+
     const {
-      customerId,
       name,
       categoryId,
       widthPx,
@@ -71,11 +110,6 @@ exports.createDesign = async (req, res) => {
       pages,
       version
     } = req.body || {};
-
-    const customerIdNum = parseIntSafe(customerId);
-    if (!customerIdNum || customerIdNum <= 0) {
-      return res.status(400).json({ status: 'error', message: 'Invalid customerId' });
-    }
 
     const w = parseIntSafe(widthPx);
     const h = parseIntSafe(heightPx);
@@ -97,7 +131,12 @@ exports.createDesign = async (req, res) => {
       backgroundImage: backgroundImage ?? null,
       elements: Array.isArray(elements) ? elements : [],
       pages: Array.isArray(pages) ? pages : null,
-      version: version !== undefined ? parseIntSafe(version) : 1
+      version: version !== undefined ? parseIntSafe(version) : 1,
+      studioMode: req.body.studioMode || 'image',
+      sourceProductId:
+        req.body.sourceProductId !== undefined ? parseIntSafe(req.body.sourceProductId) : null,
+      sourceProductImage: req.body.sourceProductImage ?? null,
+      sourceContext: req.body.sourceContext ?? null
     });
 
     return res.status(201).json({
@@ -112,13 +151,16 @@ exports.createDesign = async (req, res) => {
 
 exports.updateDesign = async (req, res) => {
   try {
+    const customerIdNum = requireCustomerId(req, res);
+    if (!customerIdNum) return;
+    if (!assertCustomerIdMatch(req, res, customerIdNum)) return;
+
     const id = parseIntSafe(req.params.id);
     if (!id) {
       return res.status(400).json({ status: 'error', message: 'Invalid id' });
     }
 
     const {
-      customerId,
       name,
       categoryId,
       widthPx,
@@ -132,11 +174,6 @@ exports.updateDesign = async (req, res) => {
       version
     } = req.body || {};
 
-    const customerIdNum = parseIntSafe(customerId);
-    if (!customerIdNum || customerIdNum <= 0) {
-      return res.status(400).json({ status: 'error', message: 'Invalid customerId' });
-    }
-
     const result = await Designs.updateById(id, customerIdNum, {
       name: name !== undefined ? String(name) : undefined,
       categoryId: categoryId !== undefined ? parseIntSafe(categoryId) : undefined,
@@ -148,11 +185,28 @@ exports.updateDesign = async (req, res) => {
       backgroundImage,
       elements: elements !== undefined ? (Array.isArray(elements) ? elements : []) : undefined,
       pages: pages !== undefined ? (Array.isArray(pages) ? pages : null) : undefined,
-      version: version !== undefined ? parseIntSafe(version) : undefined
+      version: version !== undefined ? parseIntSafe(version) : undefined,
+      sourceProductId:
+        req.body.sourceProductId !== undefined ? parseIntSafe(req.body.sourceProductId) : undefined,
+      sourceProductImage:
+        req.body.sourceProductImage !== undefined ? req.body.sourceProductImage : undefined,
+      sourceContext: req.body.sourceContext !== undefined ? req.body.sourceContext : undefined
     });
 
+    if (result.booked) {
+      return res.status(403).json({
+        status: 'error',
+        code: 'DESIGN_BOOKED',
+        message: 'This design is booked and cannot be edited.'
+      });
+    }
+
     if (!result.affectedRows) {
-      return res.status(404).json({ status: 'error', message: 'Design not found' });
+      return res.status(404).json({
+        status: 'error',
+        code: 'DESIGN_NOT_FOUND',
+        message: 'Design not found or access denied'
+      });
     }
 
     return res.json({ status: 'success', message: 'Design saved' });
@@ -164,54 +218,27 @@ exports.updateDesign = async (req, res) => {
 
 exports.getDesign = async (req, res) => {
   try {
-    const id = parseIntSafe(req.params.id);
-    const customerIdNum = parseIntSafe(req.query.customerId);
+    const customerIdNum = requireCustomerId(req, res);
+    if (!customerIdNum) return;
+    if (!assertCustomerIdMatch(req, res, customerIdNum)) return;
 
+    const id = parseIntSafe(req.params.id);
     if (!id) {
       return res.status(400).json({ status: 'error', message: 'Invalid id' });
-    }
-    if (!customerIdNum || customerIdNum <= 0) {
-      return res.status(400).json({ status: 'error', message: 'Invalid customerId' });
     }
 
     const design = await Designs.getById(id, customerIdNum);
     if (!design) {
-      return res.status(404).json({ status: 'error', message: 'Design not found' });
-    }
-
-    let elements = [];
-    try {
-      elements = JSON.parse(design.elementsJson || '[]');
-    } catch {
-      elements = [];
-    }
-
-    let pages = null;
-    try {
-      pages = design.pages_json ? JSON.parse(design.pages_json) : null;
-    } catch {
-      pages = null;
+      return res.status(404).json({
+        status: 'error',
+        code: 'DESIGN_NOT_FOUND',
+        message: 'Design not found or access denied'
+      });
     }
 
     return res.json({
       status: 'success',
-      data: {
-        id: design.id,
-        customerId: design.customerId,
-        name: design.name,
-        categoryId: design.categoryId,
-        widthPx: design.widthPx,
-        heightPx: design.heightPx,
-        bleedPx: design.bleedPx,
-        safeMarginPx: design.safeMarginPx,
-        backgroundColor: design.backgroundColor,
-        backgroundImage: design.backgroundImage,
-        elements,
-        pages,
-        version: design.version,
-        updatedAt: design.updated_at,
-        createdAt: design.created_at
-      }
+      data: formatDesignRow(design)
     });
   } catch (err) {
     console.error('getDesign error:', err);
@@ -221,20 +248,31 @@ exports.getDesign = async (req, res) => {
 
 exports.deleteDesign = async (req, res) => {
   try {
-    const id = parseIntSafe(req.params.id);
-    const customerIdNum = parseIntSafe(req.query.customerId) || parseIntSafe(req.body?.customerId);
+    const customerIdNum = requireCustomerId(req, res);
+    if (!customerIdNum) return;
+    if (!assertCustomerIdMatch(req, res, customerIdNum)) return;
 
+    const id = parseIntSafe(req.params.id);
     if (!id) {
       return res.status(400).json({ status: 'error', message: 'Invalid id' });
-    }
-    if (!customerIdNum || customerIdNum <= 0) {
-      return res.status(400).json({ status: 'error', message: 'Invalid customerId' });
     }
 
     const result = await Designs.deleteById(id, customerIdNum);
 
+    if (result.booked) {
+      return res.status(403).json({
+        status: 'error',
+        code: 'DESIGN_BOOKED',
+        message: 'Booked designs cannot be deleted.'
+      });
+    }
+
     if (!result.affectedRows) {
-      return res.status(404).json({ status: 'error', message: 'Design not found' });
+      return res.status(404).json({
+        status: 'error',
+        code: 'DESIGN_NOT_FOUND',
+        message: 'Design not found or access denied'
+      });
     }
 
     return res.json({ status: 'success', message: 'Design deleted successfully' });
@@ -246,10 +284,9 @@ exports.deleteDesign = async (req, res) => {
 
 exports.getUploads = async (req, res) => {
   try {
-    const customerIdNum = parseIntSafe(req.query.customerId);
-    if (!customerIdNum || customerIdNum <= 0) {
-      return res.status(400).json({ status: 'error', message: 'Invalid or missing customerId' });
-    }
+    const customerIdNum = requireCustomerId(req, res);
+    if (!customerIdNum) return;
+    if (!assertCustomerIdMatch(req, res, customerIdNum)) return;
 
     const page = parseIntSafe(req.query.page) || 1;
     const limit = parseIntSafe(req.query.limit) || 20;

@@ -8,12 +8,9 @@
   },
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "prestart": "node scripts/ensure-port-free.js",
-    "start": "npm run prestart && nodemon index.js",
-    "restart": "npm run prestart && node index.js",
-    "start:prod": "node scripts/ensure-port-free.js && node index.js",
-    "seed:demo-products": "node scripts/seed-20-demo-products.js",
-    "seed:showcase-25": "node scripts/seed-25-showcase-products.js"
+    "start": "node scripts/start-env.js .env --nodemon",
+    "restart": "node scripts/start-env.js .env",
+    "start:prod": "node scripts/start-env.js .env.prod"
   },
   "author": "",
   "license": "ISC",

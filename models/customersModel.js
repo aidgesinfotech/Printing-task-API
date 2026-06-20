@@ -76,13 +76,13 @@ const Customers = {
         }
     },
 
-    getAllByPage: async (limit, pageNo, searchtxt, brandId, account_type = '') => {
+    getAllByPage: async (limit, pageNo, searchtxt, account_type = '') => {
         await ensureSchema();
         try {
             const offset = (pageNo - 1) * limit;
 
-            let query = 'SELECT * FROM customers WHERE brandId = ?';
-            let queryParams = [brandId];
+            let query = 'SELECT * FROM customers WHERE 1=1';
+            let queryParams = [];
 
             // Filter by account_type (e.g. 'corporate_pending' = corporate + not approved)
             if (account_type === 'corporate_pending') {
@@ -105,8 +105,8 @@ const Customers = {
 
             const [results] = await db.execute(query, queryParams);
 
-            let countQuery = 'SELECT COUNT(*) AS totalCount FROM customers WHERE brandId = ?';
-            let countParams = [brandId];
+            let countQuery = 'SELECT COUNT(*) AS totalCount FROM customers WHERE 1=1';
+            let countParams = [];
 
             if (account_type === 'corporate_pending') {
                 countQuery += ` AND account_type = 'corporate' AND is_corporate_approved = 0`;

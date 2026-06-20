@@ -5,10 +5,11 @@ const jwt = require('jsonwebtoken');
 exports.createVendor = async (req, res) => {
     try {
         const { name, email, password, mobile, companyName, gstNumber, panNumber, address, city, state, zipCode, country, bankName, accountNumber, ifscCode, servicesOffered, equipment, isActive } = req.body;
-        const brandId = req.userDetails.brandId;
+        const { getCompanyId } = require('../utils/companyContext');
+        const brandId = await getCompanyId();
 
-        if (!name || !email || !brandId) {
-            return res.status(400).json({ error: 'Name, email, and brandId are required' });
+        if (!name || !email) {
+            return res.status(400).json({ error: 'Name and email are required' });
         }
 
         const hashedPassword = password ? await bcrypt.hash(password, 10) : null;
@@ -37,13 +38,7 @@ exports.getAllVendors = async (req, res) => {
 exports.getAllVendorsByPage = async (req, res) => {
     try {
         const { limit = 10, page = 1, searchtxt = '' } = req.query;
-        const brandId = req.userDetails.brandId;
-
-        if (!brandId) {
-            return res.status(400).json({ error: 'Brand ID not found in user details' });
-        }
-
-        const results = await Vendors.getAllByPage(Number(limit), Number(page), searchtxt, brandId);
+        const results = await Vendors.getAllByPage(Number(limit), Number(page), searchtxt);
 
         res.status(200).json({
             status: 'success',

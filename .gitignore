@@ -1,4 +1,8 @@
 node_modules/
 .env
+.env.prod
+.env.stage
+.env.local
+.ssh/
 *.log
 .DS_Store

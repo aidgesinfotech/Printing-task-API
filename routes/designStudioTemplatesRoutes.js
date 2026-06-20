@@ -5,6 +5,7 @@ const { auth } = require('../middlewares/auth');
 
 // Public list for CUSTOMER (no auth)
 router.get('/public', controller.listTemplatesPublic);
+router.get('/public/:id', controller.getTemplatePublic);
 
 // Admin CRUD (auth required)
 router.post('/', auth, controller.createTemplate);

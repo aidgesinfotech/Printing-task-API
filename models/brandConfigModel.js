@@ -44,6 +44,20 @@ const BrandConfig = {
         }
     },
 
+    getDefault: async () => {
+        try {
+            const [results] = await db.execute(
+                `SELECT * FROM brand_config ORDER BY id ASC LIMIT 1`
+            );
+            return {
+                status: 'success',
+                data: results.length > 0 ? results[0] : null
+            };
+        } catch (err) {
+            throw err;
+        }
+    },
+
     getById: async (id) => {
         try {
             const [results] = await db.execute(`SELECT * FROM brand_config WHERE id = ?`, [id]);

@@ -1,4 +1,7 @@
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({
+    path: process.env.DOTENV_CONFIG_PATH || path.join(__dirname, '..', '.env')
+});
 const mysql = require('mysql2');
 
 const RETRYABLE_DB_ERRORS = new Set([
@@ -38,7 +41,8 @@ async function withRetry(fn, args, opts = {}) {
     throw lastErr;
 }
 
-// Create a connection pool optimized for Vercel serverless
+// Vercel serverless: small pool. VPS (PM2): larger pool with keep-alive.
+const isServerless = !!process.env.VERCEL;
 const pool = mysql.createPool({
     host: process.env.DB_HOST,
     user: process.env.DB_USER,
@@ -46,13 +50,13 @@ const pool = mysql.createPool({
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME,
     waitForConnections: true,
-    enableKeepAlive: false, // Disable for Vercel serverless
-    keepAliveInitialDelay: 0,
+    enableKeepAlive: !isServerless,
+    keepAliveInitialDelay: isServerless ? 0 : 10000,
     connectTimeout: 10000,
-    connectionLimit: 1, // Reduce connection limit for serverless
+    connectionLimit: isServerless ? 1 : Number(process.env.DB_POOL_SIZE || 10),
     queueLimit: 0,
-    idleTimeout: 60000, // Close idle connections after 60 seconds
-    maxIdle: 0 // Don't keep idle connections
+    idleTimeout: isServerless ? 60000 : 300000,
+    maxIdle: isServerless ? 0 : 10
 });
 
 pool.on('error', (err) => {

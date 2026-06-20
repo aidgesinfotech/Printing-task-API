@@ -1,12 +1,12 @@
 const Brands = require('../models/brandsModel');
 const BrandConfig = require('../models/brandConfigModel');
+const { getCompanyId } = require('../utils/companyContext');
 
-/** Same fields as GET /api/brand-config/getBrandConfig `data` + brand identity. */
+/** Same fields as GET /api/brand-config/getBrandConfig `data` + company identity. */
 function mapPublicBrandPayload(brand, configRow) {
     if (!brand || !configRow) return null;
     return {
         ...configRow,
-        brandCode: brand.brandCode,
         brandName: brand.brandName || configRow.company_name || '',
         whiteLogo: configRow.whiteLogo || brand.whiteLogo || '',
         blackLogo: configRow.blackLogo || brand.blackLogo || '',
@@ -177,27 +177,27 @@ exports.deleteBrand = async (req, res) => {
     }
 };
 
-exports.getBrandingByCode = async (req, res) => {
+/** Public branding — single company (no brand code). */
+exports.getBranding = async (req, res) => {
     try {
-        const { brandCode } = req.params;
-        const brand = await Brands.getByCode(brandCode);
+        const companyId = await getCompanyId();
+        const brand = await Brands.getById(companyId);
         if (!brand) {
-            return res.status(404).json({ error: 'Brand not found' });
+            return res.status(404).json({ error: 'Company not configured' });
         }
 
-        // Get brand config from brand_config table
-        const brandConfig = await BrandConfig.getByBrand(brand.id);
-        if (!brandConfig || !brandConfig.data) {
-            return res.status(404).json({ error: 'Brand config not found' });
+        let brandConfig = await BrandConfig.getByBrand(companyId);
+        if (!brandConfig?.data) {
+            brandConfig = await BrandConfig.getDefault();
+        }
+        if (!brandConfig?.data) {
+            return res.status(404).json({ error: 'Site configuration not found' });
         }
 
         const data = mapPublicBrandPayload(brand, brandConfig.data);
-        return res.status(200).json({
-            status: 'success',
-            data
-        });
+        return res.status(200).json({ status: 'success', data });
     } catch (err) {
-        console.error('Error fetching Branding by code:', err);
+        console.error('Error fetching branding:', err);
         res.status(500).json({ error: 'Internal server error' });
     }
 };

@@ -2,16 +2,16 @@ const db = require('../config/db');
 
 exports.createContactLead = async (req, res) => {
   try {
-    const { name, email, phone, subject, message, brandCode } = req.body;
+    const { name, email, phone, subject, message } = req.body;
 
     if (!name || !email || !phone || !message) {
       return res.status(400).json({ error: 'Name, email, phone, and message are required' });
     }
 
     const [result] = await db.query(
-      `INSERT INTO contact_leads (name, email, phone, subject, message, brandCode, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'new', NOW(), NOW())`,
-      [name, email, phone, subject || null, message, brandCode || null]
+      `INSERT INTO contact_leads (name, email, phone, subject, message, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'new', NOW(), NOW())`,
+      [name, email, phone, subject || null, message]
     );
 
     res.status(201).json({
@@ -27,7 +27,7 @@ exports.createContactLead = async (req, res) => {
 
 exports.getAllContactLeads = async (req, res) => {
   try {
-    const { page = 1, limit = 10, search = '', brandCode } = req.query;
+    const { page = 1, limit = 10, search = '' } = req.query;
     const offset = (page - 1) * limit;
 
     let query = 'SELECT * FROM contact_leads WHERE 1=1';
@@ -36,11 +36,6 @@ exports.getAllContactLeads = async (req, res) => {
     if (search) {
       query += ' AND (name LIKE ? OR email LIKE ? OR phone LIKE ?)';
       params.push(`%${search}%`, `%${search}%`, `%${search}%`);
-    }
-
-    if (brandCode) {
-      query += ' AND brandCode = ?';
-      params.push(brandCode);
     }
 
     query += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
@@ -55,11 +50,6 @@ exports.getAllContactLeads = async (req, res) => {
     if (search) {
       countQuery += ' AND (name LIKE ? OR email LIKE ? OR phone LIKE ?)';
       countParams.push(`%${search}%`, `%${search}%`, `%${search}%`);
-    }
-
-    if (brandCode) {
-      countQuery += ' AND brandCode = ?';
-      countParams.push(brandCode);
     }
 
     const [count] = await db.query(countQuery, countParams);

@@ -1,6 +1,12 @@
 const db = require('./db');
 
 async function initializeDatabase() {
+    if (process.env.SKIP_DB_INIT === 'true' || process.env.SKIP_DB_INIT === '1') {
+        return;
+    }
+
+    // Fresh VPS install: allow tables in any order; FK order still kept for clarity.
+    await db.execute('SET FOREIGN_KEY_CHECKS = 0');
     try {
 
         // Create superadmin_users table
@@ -23,7 +29,6 @@ async function initializeDatabase() {
             CREATE TABLE IF NOT EXISTS brands (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 brandName VARCHAR(255) NOT NULL,
-                brandCode VARCHAR(50) NOT NULL UNIQUE,
                 email VARCHAR(255),
                 mobile VARCHAR(20),
                 primaryColor VARCHAR(7) DEFAULT '#000000',
@@ -388,18 +393,6 @@ async function initializeDatabase() {
             `);
         }
 
-        // Create product_images table
-        await db.execute(`
-            CREATE TABLE IF NOT EXISTS product_images (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                productId INT NOT NULL,
-                image VARCHAR(500) NOT NULL,
-                sortOrder INT DEFAULT 0,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (productId) REFERENCES products(id) ON DELETE CASCADE
-            )
-        `);
-
         // Create contact_leads table
         await db.execute(`
             CREATE TABLE IF NOT EXISTS contact_leads (
@@ -410,10 +403,8 @@ async function initializeDatabase() {
                 subject VARCHAR(255) NOT NULL,
                 message TEXT NOT NULL,
                 status ENUM('new', 'contacted', 'in-progress', 'closed') DEFAULT 'new',
-                brandCode VARCHAR(50) DEFAULT 'default',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                INDEX idx_brandCode (brandCode),
                 INDEX idx_status (status),
                 INDEX idx_created_at (created_at)
             )
@@ -472,6 +463,18 @@ async function initializeDatabase() {
                 INDEX idx_typeId (typeId),
                 INDEX idx_isActive (isActive),
                 INDEX idx_isFeatured (isFeatured)
+            )
+        `);
+
+        // Create product_images table (after products — FK dependency)
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS product_images (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                productId INT NOT NULL,
+                image VARCHAR(500) NOT NULL,
+                sortOrder INT DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (productId) REFERENCES products(id) ON DELETE CASCADE
             )
         `);
 
@@ -789,10 +792,27 @@ async function initializeDatabase() {
         await migrateExtendedBookingColumns();
         await migratePaymentSplitColumns();
         await migrateCouponCodesModule();
+        await migrateAiIntegrationModule();
+        await migrateDesignAiChatsModule();
+        await migrateProductCategoriesStudioFields();
+        await migrateDesignStudioDesignsStudioMode();
+        const migrateSingleCompany = require('./migrateSingleCompany');
+        await migrateSingleCompany();
+        const ensureSuperAdminRole = require('./ensureSuperAdminRole');
+        await ensureSuperAdminRole();
+        const migrateUnifiedRoles = require('./migrateUnifiedRoles');
+        await migrateUnifiedRoles();
 
+        console.log('Database initialization complete');
     } catch (error) {
         console.error('Database initialization failed:', error);
         throw error;
+    } finally {
+        try {
+            await db.execute('SET FOREIGN_KEY_CHECKS = 1');
+        } catch (_) {
+            /* pool may be closing */
+        }
     }
 }
 
@@ -1117,6 +1137,7 @@ async function createRadioInfluencerModuleTables() {
                 normal_time_rate DECIMAL(10,2) DEFAULT 0,
                 reach INT DEFAULT 0,
                 listeners_per_day INT DEFAULT 0,
+                city_rank INT NULL DEFAULT NULL,
                 benefits JSON NULL,
                 isActive TINYINT(1) DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -1236,6 +1257,15 @@ async function createRadioInfluencerModuleTables() {
                 INDEX idx_customerId (customerId)
             )
         `);
+
+        const [radioCols] = await db.execute('SHOW COLUMNS FROM radio_ads');
+        const radioFields = radioCols.map((c) => c.Field);
+        if (!radioFields.includes('city_rank')) {
+            await db.execute(
+                'ALTER TABLE radio_ads ADD COLUMN city_rank INT NULL DEFAULT NULL AFTER listeners_per_day'
+            );
+            console.log('radio_ads.city_rank column added');
+        }
 
         console.log('radio/influencer module tables ensured');
     } catch (err) {
@@ -1375,6 +1405,267 @@ async function migrateCouponCodesModule() {
         } catch (err) {
             console.warn(`migrateCouponCodesModule(${table}):`, err.message);
         }
+    }
+}
+
+async function seedAiConfigurationPages() {
+    let categoryId = null;
+    const [cats] = await db.execute(
+        `SELECT id FROM page_categories WHERE name = 'AI Configuration' LIMIT 1`
+    );
+    if (cats.length) {
+        categoryId = cats[0].id;
+    } else {
+        const [orderRow] = await db.execute(
+            `SELECT COALESCE(MAX(displayOrder), 0) + 1 AS nextOrder FROM page_categories`
+        );
+        const [insCat] = await db.execute(
+            `INSERT INTO page_categories (name, displayOrder, isActive, created_at, updated_at)
+             VALUES ('AI Configuration', ?, 1, NOW(), NOW())`,
+            [orderRow[0]?.nextOrder || 99]
+        );
+        categoryId = insCat.insertId;
+    }
+
+    const [legacyPages] = await db.execute(
+        `SELECT pageId FROM pages
+         WHERE url IN ('ai-integration', '/ai-integration')
+            OR LOWER(TRIM(pagename)) = 'ai integration'`
+    );
+    for (const row of legacyPages) {
+        await db.execute('DELETE FROM permissions WHERE pageId = ?', [row.pageId]);
+        await db.execute('DELETE FROM pages WHERE pageId = ?', [row.pageId]);
+    }
+
+    const aiPages = [
+        ['AI Credentials', 1, 'ai-credentials', 'key'],
+        ['AI Usage Report', 2, 'ai-usage-report', 'chart-line'],
+        ['AI Customer Usage', 3, 'ai-customer-usage', 'users'],
+        ['AI Audit Log', 4, 'ai-audit-log', 'clipboard-list']
+    ];
+
+    const { getSuperAdminRole, syncSuperAdminPermissionForPage } = require('../utils/superAdminRole');
+    const superRole = await getSuperAdminRole();
+
+    for (const [pagename, displayorder, url, icon] of aiPages) {
+        const [existing] = await db.execute(`SELECT pageId FROM pages WHERE url = ? LIMIT 1`, [url]);
+        let pageId;
+        if (existing.length) {
+            pageId = existing[0].pageId;
+            await db.execute(
+                `UPDATE pages SET pagename = ?, displayorder = ?, icon = ?, categoryId = ?, isActive = 1, updated_at = NOW()
+                 WHERE pageId = ?`,
+                [pagename, displayorder, icon, categoryId, pageId]
+            );
+        } else {
+            const [ins] = await db.execute(
+                `INSERT INTO pages (pagename, displayorder, url, icon, isActive, categoryId, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, 1, ?, NOW(), NOW())`,
+                [pagename, displayorder, url, icon, categoryId]
+            );
+            pageId = ins.insertId;
+        }
+        if (superRole?.id) {
+            try {
+                await syncSuperAdminPermissionForPage(superRole.id, pageId);
+            } catch (permErr) {
+                console.warn('seedAiConfigurationPages permission:', permErr.message);
+            }
+        }
+    }
+}
+
+async function migrateAiIntegrationModule() {
+    try {
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS ai_providers (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                code VARCHAR(64) NOT NULL UNIQUE,
+                name VARCHAR(128) NOT NULL,
+                base_url VARCHAR(512) NULL,
+                default_model VARCHAR(128) NULL,
+                capabilities JSON NULL,
+                routing_strategy VARCHAR(32) NOT NULL DEFAULT 'shuffle',
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                sort_order INT NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        `);
+
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS ai_credentials (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                provider_id INT NOT NULL,
+                label VARCHAR(128) NOT NULL,
+                api_key_encrypted TEXT NOT NULL,
+                api_key_hint VARCHAR(32) NULL,
+                org_id VARCHAR(128) NULL,
+                model_override VARCHAR(128) NULL,
+                weight INT NOT NULL DEFAULT 1,
+                priority INT NOT NULL DEFAULT 0,
+                daily_quota INT NULL,
+                used_today INT NOT NULL DEFAULT 0,
+                quota_reset_at DATE NULL,
+                last_used_at DATETIME NULL,
+                error_count INT NOT NULL DEFAULT 0,
+                last_error_at DATETIME NULL,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_ai_cred_provider (provider_id),
+                INDEX idx_ai_cred_active (is_active, last_used_at),
+                CONSTRAINT fk_ai_cred_provider FOREIGN KEY (provider_id) REFERENCES ai_providers(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        `);
+
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS ai_credential_usage (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                credential_id INT NOT NULL,
+                feature_code VARCHAR(64) NOT NULL,
+                customer_id INT NULL,
+                status VARCHAR(16) NOT NULL,
+                latency_ms INT NULL,
+                tokens_in INT NULL,
+                tokens_out INT NULL,
+                message VARCHAR(512) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_ai_usage_cred (credential_id),
+                INDEX idx_ai_usage_created (created_at),
+                CONSTRAINT fk_ai_usage_cred FOREIGN KEY (credential_id) REFERENCES ai_credentials(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        `);
+
+        const providers = [
+            ['openai', 'OpenAI (GPT)', 'https://api.openai.com/v1/chat/completions', 'gpt-4o-mini', 1],
+            ['anthropic', 'Anthropic (Claude)', 'https://api.anthropic.com/v1/messages', 'claude-3-5-haiku-latest', 2],
+            ['google_gemini', 'Google Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', 'gemini-2.0-flash', 3],
+            ['mistral', 'Mistral AI', 'https://api.mistral.ai/v1/chat/completions', 'mistral-small-latest', 4],
+            ['groq', 'Groq', 'https://api.groq.com/openai/v1/chat/completions', 'llama-3.3-70b-versatile', 5]
+        ];
+
+        const caps = JSON.stringify(['design_generate', 'text_completion']);
+
+        for (const [code, name, baseUrl, model, sortOrder] of providers) {
+            await db.execute(
+                `INSERT IGNORE INTO ai_providers (code, name, base_url, default_model, capabilities, routing_strategy, sort_order)
+                 VALUES (?, ?, ?, ?, ?, 'shuffle', ?)`,
+                [code, name, baseUrl, model, caps, sortOrder]
+            );
+        }
+
+        await seedAiConfigurationPages();
+    } catch (err) {
+        console.warn('migrateAiIntegrationModule:', err.message);
+    }
+}
+
+async function migrateDesignAiChatsModule() {
+    try {
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS design_ai_chat_scopes (
+                scope_key VARCHAR(120) NOT NULL,
+                customer_id INT NOT NULL,
+                design_id INT NULL,
+                category_id INT NULL,
+                active_chat_public_id VARCHAR(64) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (scope_key),
+                INDEX idx_dacs_customer (customer_id),
+                INDEX idx_dacs_design (design_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        `);
+
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS design_ai_chats (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                public_id VARCHAR(64) NOT NULL,
+                customer_id INT NOT NULL,
+                scope_key VARCHAR(120) NOT NULL,
+                design_id INT NULL,
+                category_id INT NULL,
+                title VARCHAR(80) NOT NULL DEFAULT 'New chat',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uk_dac_public_id (public_id),
+                INDEX idx_dac_scope (customer_id, scope_key),
+                INDEX idx_dac_updated (updated_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        `);
+
+        await db.execute(`
+            CREATE TABLE IF NOT EXISTS design_ai_chat_messages (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                public_id VARCHAR(64) NOT NULL,
+                chat_id INT NOT NULL,
+                role ENUM('user', 'assistant') NOT NULL,
+                kind ENUM('text', 'design') NOT NULL DEFAULT 'text',
+                content TEXT NOT NULL,
+                design_preview_json LONGTEXT NULL,
+                is_loading TINYINT(1) NOT NULL DEFAULT 0,
+                message_at DATETIME NOT NULL,
+                sort_order INT NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uk_dacm_public_id (public_id),
+                INDEX idx_dacm_chat_sort (chat_id, sort_order),
+                CONSTRAINT fk_dacm_chat FOREIGN KEY (chat_id) REFERENCES design_ai_chats(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        `);
+
+        console.log('design_ai_chats tables ensured');
+    } catch (err) {
+        console.warn('migrateDesignAiChatsModule:', err.message);
+    }
+}
+
+async function migrateProductCategoriesStudioFields() {
+    try {
+        const [cols] = await db.execute(`SHOW COLUMNS FROM product_categories`);
+        const names = (cols || []).map((c) => c.Field);
+        if (!names.includes('media_type')) {
+            await db.execute(
+                `ALTER TABLE product_categories ADD COLUMN media_type ENUM('image','video','audio') NOT NULL DEFAULT 'image' AFTER name`
+            );
+        }
+        const dimCols = [
+            ['height_px', 'INT NOT NULL DEFAULT 0'],
+            ['width_px', 'INT NOT NULL DEFAULT 0'],
+            ['bleed_px', 'INT NOT NULL DEFAULT 12'],
+            ['safe_margin_px', 'INT NOT NULL DEFAULT 20'],
+            ['dpi_required', 'INT NOT NULL DEFAULT 300'],
+            ['color_mode', "VARCHAR(8) NOT NULL DEFAULT 'CMYK'"],
+            ['max_layers', 'INT NOT NULL DEFAULT 10'],
+            ['min_pages', 'INT NOT NULL DEFAULT 1'],
+            ['max_pages', 'INT NOT NULL DEFAULT 1']
+        ];
+        for (const [col, def] of dimCols) {
+            if (!names.includes(col)) {
+                await db.execute(`ALTER TABLE product_categories ADD COLUMN ${col} ${def}`);
+            }
+        }
+        console.log('product_categories studio fields ensured');
+    } catch (err) {
+        console.warn('migrateProductCategoriesStudioFields:', err.message);
+    }
+}
+
+async function migrateDesignStudioDesignsStudioMode() {
+    try {
+        const [cols] = await db.execute(`SHOW COLUMNS FROM design_studio_designs`);
+        const names = (cols || []).map((c) => c.Field);
+        if (!names.includes('studio_mode')) {
+            await db.execute(
+                `ALTER TABLE design_studio_designs ADD COLUMN studio_mode VARCHAR(16) NULL DEFAULT 'image' AFTER categoryId`
+            );
+        }
+        if (!names.includes('pages_json')) {
+            await db.execute(`ALTER TABLE design_studio_designs ADD COLUMN pages_json LONGTEXT NULL AFTER elementsJson`);
+        }
+        console.log('design_studio_designs studio_mode ensured');
+    } catch (err) {
+        console.warn('migrateDesignStudioDesignsStudioMode:', err.message);
     }
 }
 
